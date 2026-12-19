@@ -1,0 +1,3 @@
+# Preserve the release files verbatim, including Windows line endings.
+* -text
+*.ico binary

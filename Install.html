@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>SilenceCut 0.8.1　導入ガイド</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#131519;--card:#1d2026;--fg:#f4f6fa;--dim:#b8c1ce;--line:#393f48;--blue:#91c5ff;--ok:#6ee2ba}
+body{background:var(--bg);color:var(--fg);margin:0;font:16px/1.8 "Yu Gothic UI","Meiryo",sans-serif}
+main{width:min(930px,92%);margin:0 auto;padding:40px 0 80px}
+header{display:flex;align-items:center;gap:16px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:18px}
+header b{font-size:22px;letter-spacing:.4px;margin-right:auto}header span{font-size:14px;color:var(--dim)}
+a{color:var(--blue);text-underline-offset:.23em;overflow-wrap:anywhere}a:hover{color:#fff}
+h1{font-size:clamp(26px,4vw,38px);line-height:1.35;letter-spacing:.03em;margin:34px 0 12px}
+h2{font-size:22px;margin:0;line-height:1.55}h3{font-size:18px;margin:25px 0 9px}
+p{margin:9px 0 16px}nav{display:flex;gap:12px;flex-wrap:wrap;margin:24px 0 30px}
+nav a,.btn,.pick{display:inline-block;background:#28405d;padding:6px 15px;border-radius:6px;font-size:15px;color:#ddebff;text-decoration:none;cursor:pointer;font-weight:600}
+.btn{background:#96caff;color:#09203c}.btn:hover{color:#06101f;background:#c0ddff}
+nav a:hover,.pick:hover,.pick:focus-within{background:#375a83}
+section{margin:18px 0;border:1px solid var(--line);border-radius:13px;background:var(--card);padding:clamp(16px,3vw,30px);scroll-margin:16px}
+section:target{border-color:var(--blue)}h2 span{color:var(--blue);font-weight:500;margin-right:12px}
+code{font: .94em/1.55 Consolas,"Yu Gothic UI",monospace;word-break:break-all;background:#11151b;padding:3px 6px;border-radius:4px;color:#d3e5ff}
+ol{margin:10px 0;padding-left:1.6em}li{padding:4px 0}li::marker{color:var(--blue);font-weight:bold}
+small,.muted,summary{font-size:14px;color:var(--dim)}.automatic{color:var(--ok);padding-right:.5em}
+summary{cursor:pointer}details{margin-top:12px}details p{font-size:14px}
+.file{display:grid;grid-template-columns:32px 1fr auto;align-items:center;gap:9px;padding:11px 4px;border-top:1px solid var(--line)}
+.file a{display:block;width:fit-content;font-weight:600}
+.file small{display:block;overflow-wrap:anywhere;line-height:1.5;margin-top:2px}
+.file>span:first-child{color:var(--dim);font:14px Consolas,monospace}
+.file .mark{font-size:14px;color:var(--dim)}.file.match .mark,.file.match>span:first-child{color:var(--ok)}
+.pick{position:relative;overflow:hidden;vertical-align:middle}.pick input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.bar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:14px 0}
+output{color:var(--ok);font-size:14px} .sub{padding-top:16px;margin-top:20px;border-top:1px solid var(--line)}
+@media(max-width:560px){.file{grid-template-columns:22px minmax(0,1fr)}.file .mark{grid-column:2}section{padding:16px}body{font-size:15px}}
+</style>
+</head>
+<body>
+<main>
+<header><b>SilenceCut</b><span>0.8.1　手動導入版</span><span>Windows 11　x64</span></header>
+<h1>はじめてのセットアップ</h1>
+<p>通常の編集に必要なのは、起動用の8件と FFmpeg の ZIP です。<br>各リンクから自分で保存してください。日本語の自動字幕は編集を試した後に追加できます。</p>
+<nav><a href="#runtime">01　起動用ファイル</a><a href="#setup">02　セットアップ</a><a href="#ffmpeg">03　FFmpeg</a><a href="#try">04　動作確認</a><a href="#captions">任意　自動字幕</a></nav>
+<p class="muted">準備　配置用 ZIP は「すべて展開」で、PC 内の書き込める新しいフォルダへ展開します。既存の個人版には上書きしません。ここでは setup.bat がある場所を「本体フォルダ」と呼びます。</p>
+<p>手動で進める方は <a href="インストール手順.txt">インストール手順.txt</a> をご覧ください。PC を操作できる AI に任せる場合は、冒頭の依頼文と一緒に <a href="インストール手順.md">インストール手順.md</a> を指定してください。</p>
+<section id="runtime">
+<h2><span>01</span>起動用の8件を保存する</h2>
+<p>下の各リンクから、名前を変えずに本体フォルダの <code>downloads</code> に保存します。標準の <code>%USERPROFILE%\Downloads</code> に保存した場合も読み込めます。<b>この8件はすべて展開不要です。</b></p>
+<p class="muted">合計 約293 MB　提供元は Python.org と PyPI です。各提供元の利用条件を確認してください。</p>
+<div class="files">
+<div class="file" data-name="python-3.13.17-embed-amd64.zip" data-size="11441267"><span>01</span><div><a target="_blank" rel="noopener" href="https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip">Python 3.13.17 embeddable</a><small>python-3.13.17-embed-amd64.zip</small></div><span class="mark">11.4 MB</span></div>
+<div class="file" data-name="pyside6_essentials-6.9.3-cp39-abi3-win_amd64.whl" data-size="73593457"><span>02</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/a0/52/b558c79bc32310361a37d1e894c2251a3557daec380be5f6d2a9223e8ef3/pyside6_essentials-6.9.3-cp39-abi3-win_amd64.whl">PySide6 Essentials 6.9.3</a><small>pyside6_essentials-6.9.3-cp39-abi3-win_amd64.whl</small></div><span class="mark">73.6 MB</span></div>
+<div class="file" data-name="pyside6_addons-6.9.3-cp39-abi3-win_amd64.whl" data-size="160681555"><span>03</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/d7/fb/849599666942ce35e9f250bce1abc7b1248eccdcbe8b3fe697a0f98a1326/pyside6_addons-6.9.3-cp39-abi3-win_amd64.whl">PySide6 Addons 6.9.3</a><small>pyside6_addons-6.9.3-cp39-abi3-win_amd64.whl</small></div><span class="mark">160.7 MB</span></div>
+<div class="file" data-name="shiboken6-6.9.3-cp39-abi3-win_amd64.whl" data-size="1166242"><span>04</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/50/be/f6bb3fc89623dd01ac67cd6be357e585ea5081536b275008b6c8d6fa7c28/shiboken6-6.9.3-cp39-abi3-win_amd64.whl">Shiboken6 6.9.3</a><small>shiboken6-6.9.3-cp39-abi3-win_amd64.whl</small></div><span class="mark">1.2 MB</span></div>
+<div class="file" data-name="av-16.0.1-cp313-cp313-win_amd64.whl" data-size="32273242"><span>05</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/1e/b5/c114292cb58a7269405ae13b7ba48c7d7bfeebbb2e4e66c8073c065a4430/av-16.0.1-cp313-cp313-win_amd64.whl">PyAV 16.0.1</a><small>av-16.0.1-cp313-cp313-win_amd64.whl</small></div><span class="mark">32.3 MB</span></div>
+<div class="file" data-name="numpy-2.3.5-cp313-cp313-win_amd64.whl" data-size="12779090"><span>06</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/0c/88/e2eaa6cffb115b85ed7c7c87775cb8bcf0816816bc98ca8dbfa2ee33fe6e/numpy-2.3.5-cp313-cp313-win_amd64.whl">NumPy 2.3.5</a><small>numpy-2.3.5-cp313-cp313-win_amd64.whl</small></div><span class="mark">12.8 MB</span></div>
+<div class="file" data-name="pyyaml-6.0.3-cp313-cp313-win_amd64.whl" data-size="154090"><span>07</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/97/c9/39d5b874e8b28845e4ec2202b5da735d0199dbe5b8fb85f91398814a9a46/pyyaml-6.0.3-cp313-cp313-win_amd64.whl">PyYAML 6.0.3</a><small>pyyaml-6.0.3-cp313-cp313-win_amd64.whl</small></div><span class="mark">0.2 MB</span></div>
+<div class="file" data-name="opentimelineio-0.18.1-cp313-cp313-win_amd64.whl" data-size="608367"><span>08</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/6c/ea/346d55de1348d80b5c37036fa4bc2a9e19e08121742369d51577de0d9562/opentimelineio-0.18.1-cp313-cp313-win_amd64.whl">OpenTimelineIO 0.18.1</a><small>opentimelineio-0.18.1-cp313-cp313-win_amd64.whl</small></div><span class="mark">0.6 MB</span></div>
+<div class="bar"><label class="pick">保存したファイルを選んで確認<input type="file" multiple></label><output aria-live="polite">任意・複数選択可</output></div><small>この一覧では選んだファイルの名前と、サイズ表示があるものは容量も確認します。ファイルは送信されません。内容の照合は導入時に行います。</small></div>
+</section>
+<section id="setup">
+<h2><span>02</span>setup.bat を実行する</h2>
+<ol>
+<li>本体フォルダで <code>setup.bat</code> をダブルクリックします。</li>
+<li><b class="automatic">自動</b>ファイルを照合して専用の実行環境を作ります。完了まで画面を閉じずに待ちます。</li>
+<li><code>OK - Start SilenceCut.bat</code> と表示されたらキーを押して閉じます。</li>
+</ol>
+<details><summary>ファイルが見つからない・一致しないとき</summary>
+<p>一覧の名前を照らし合わせ、末尾に (1) や .zip が付いていないか確認します。内容が一致しない場合は入手元を確認して再取得します。本体の downloads を優先して探します。再度 setup.bat を実行してください。</p>
+</details>
+</section>
+<section id="ffmpeg">
+<h2><span>03</span>FFmpeg を展開して、初回起動する</h2>
+<p>動画の解析・書き出しに使います。<a target="_blank" rel="noopener" href="https://ffmpeg.org/download.html">FFmpeg 公式</a> が案内する Windows ビルドのひとつ、<a target="_blank" rel="noopener" href="https://www.gyan.dev/ffmpeg/builds/">Gyan.dev</a> の 9.1 essentials で動作を確認しています。</p>
+<p><a class="btn" target="_blank" rel="noopener" href="https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip">FFmpeg 9.1 の ZIP を保存　約119 MB</a>　<a target="_blank" rel="noopener" href="https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip">別の入手先</a></p>
+<ol>
+<li>今度の ZIP は右クリックで<b>「すべて展開」</b>します。展開したフォルダは使い続ける場所に置いてください。</li>
+<li>本体フォルダの <code>SilenceCut.bat</code> をダブルクリックします。</li>
+<li>「参照…」で <code>ffmpeg.exe</code> と <code>ffprobe.exe</code> が両方入っている <code>bin</code> フォルダを指定します。候補が出た場合も入手元とパスを確認して「動作確認」を押します。</li>
+<li><b class="automatic">自動</b>選択した2つのプログラムで、短い動画を作成・解析します。</li>
+<li>「確認済み」が表示されたら<b>「保存して起動」</b>を押します。次回からは <code>SilenceCut.bat</code> だけで起動できます。</li>
+</ol>
+<details><summary>確認済みのファイルと再設定の方法</summary><p>ffmpeg-9.1-essentials_build.zip<br>SHA-256　<code>b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd</code></p>
+<p>「編集 → 環境設定（FFmpeg）…」で再設定できます。変更を保存した後にアプリを再起動してください。</p></details>
+</section>
+<section id="try">
+<h2><span>04</span>映像を再生してみる</h2>
+<p>「ファイル → 字幕付きの見本を開く」を選びます。最初だけ PC 内で見本を作ります。Space キーで再生・停止し、字幕をダブルクリックして編集してみてください。Ctrl＋S で保存、Ctrl＋M で書き出しができます。</p>
+<p>自分の素材を使うには Ctrl＋N で新規作成し、本体フォルダ内の <code>素材</code> に動画を自分でコピーします。F5 を押して一覧からタイムラインへドラッグします。作品の保存先は <code>プロジェクト</code> です。</p>
+</section>
+<section id="captions">
+<h2><span>任意</span>日本語の自動字幕を追加する</h2>
+<p>手入力の字幕だけなら、ここから先は省略できます。自動字幕には認識エンジンとモデルが必要です。</p>
+<h3>A　認識エンジンを準備する</h3>
+<p>PyPI の24件を手順 01 と同じ <code>downloads</code> に保存します。展開は不要です。</p>
+<details><summary>認識エンジンの24件を表示する</summary><div class="files">
+<div class="file" data-name="certifi-2026.11.20-py3-none-any.whl" data-size=""><span>01</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl">certifi  2026.11.20</a><small>certifi-2026.11.20-py3-none-any.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="charset_normalizer-3.5.3-cp313-cp313-win_amd64.whl" data-size=""><span>02</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/6c/53/c56cbbee8fc51fef0a8e775488c4ef5205047a190ad850c43ad4b2ae7b35/charset_normalizer-3.5.3-cp313-cp313-win_amd64.whl">charset_normalizer  3.5.3</a><small>charset_normalizer-3.5.3-cp313-cp313-win_amd64.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="colorama-0.4.6-py2.py3-none-any.whl" data-size=""><span>03</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/d1/d6/3965ed04c63042e047cb6a3e6ed1a63a35087b6a609aa3a15ed8ac56c221/colorama-0.4.6-py2.py3-none-any.whl">colorama  0.4.6</a><small>colorama-0.4.6-py2.py3-none-any.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="coloredlogs-15.0.1-py2.py3-none-any.whl" data-size=""><span>04</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/a7/06/3d6badcf13db419e25b07041d9c7b4a2c331d3f4e7134445ec5df57714cd/coloredlogs-15.0.1-py2.py3-none-any.whl">coloredlogs  15.0.1</a><small>coloredlogs-15.0.1-py2.py3-none-any.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="ctranslate2-4.6.2-cp313-cp313-win_amd64.whl" data-size=""><span>05</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/97/8b/b23e5e90ada6c4b03cca90e3c766092b0b214c85c8ea69db7ba9c02b0630/ctranslate2-4.6.2-cp313-cp313-win_amd64.whl">ctranslate2  4.6.2</a><small>ctranslate2-4.6.2-cp313-cp313-win_amd64.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="faster_whisper-1.2.1-py3-none-any.whl" data-size=""><span>06</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/05/99/49ee85903dee060d9f08297b4a342e5e0bcfca2f027a07b4ee0a38ab13f9/faster_whisper-1.2.1-py3-none-any.whl">faster_whisper  1.2.1</a><small>faster_whisper-1.2.1-py3-none-any.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="filelock-4.7.0-py3-none-any.whl" data-size=""><span>07</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/98/67/9a25620cfe8714d1cbc824dfa137726f51c3f96907d03481d59dc4b9a826/filelock-4.7.0-py3-none-any.whl">filelock  4.7.0</a><small>filelock-4.7.0-py3-none-any.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="flatbuffers-26.12.11-py3-none-any.whl" data-size=""><span>08</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/e6/7f/bcc7654037a71c703a330be75a85a76b0b548c8d0edbfe092a662d268724/flatbuffers-26.12.11-py3-none-any.whl">flatbuffers  26.12.11</a><small>flatbuffers-26.12.11-py3-none-any.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="fsspec-2026.9.0-py3-none-any.whl" data-size=""><span>09</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/6c/c0/a98505f18594f1bce828bb159cec0fcf9860562f1a2c85913409fc8f3d9e/fsspec-2026.9.0-py3-none-any.whl">fsspec  2026.9.0</a><small>fsspec-2026.9.0-py3-none-any.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="huggingface_hub-0.36.0-py3-none-any.whl" data-size=""><span>10</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/cb/bd/1a875e0d592d447cbc02805fd3fe0f497714d6a2583f59d14fa9ebad96eb/huggingface_hub-0.36.0-py3-none-any.whl">huggingface_hub  0.36.0</a><small>huggingface_hub-0.36.0-py3-none-any.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="humanfriendly-10.1-py2.py3-none-any.whl" data-size=""><span>11</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/23/2a/7db7d97bcb0e3ba7846805b745aa1eb3acbce80f0028c9828056e09b6273/humanfriendly-10.1-py2.py3-none-any.whl">humanfriendly  10.1</a><small>humanfriendly-10.1-py2.py3-none-any.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="idna-3.22-py3-none-any.whl" data-size=""><span>12</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/30/a7/caf58945e4b58d65a2e1600a58874c054186ed409c4ea39de423a0862dcb/idna-3.22-py3-none-any.whl">idna  3.22</a><small>idna-3.22-py3-none-any.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="mpmath-1.3.0-py3-none-any.whl" data-size=""><span>13</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/43/e3/7d92a15f894aa0c9c4b49b8ee9ac9850d6e63b03c9c32c0367a13ae62209/mpmath-1.3.0-py3-none-any.whl">mpmath  1.3.0</a><small>mpmath-1.3.0-py3-none-any.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="onnxruntime-1.23.2-cp313-cp313-win_amd64.whl" data-size=""><span>14</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/4a/93/aba75358133b3a941d736816dd392f687e7eab77215a6e429879080b76b6/onnxruntime-1.23.2-cp313-cp313-win_amd64.whl">onnxruntime  1.23.2</a><small>onnxruntime-1.23.2-cp313-cp313-win_amd64.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="packaging-26.4-py3-none-any.whl" data-size=""><span>15</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl">packaging  26.4</a><small>packaging-26.4-py3-none-any.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="protobuf-7.37.1-cp310-abi3-win_amd64.whl" data-size=""><span>16</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/42/58/ad17a11e101083565f338e9d21aa31bff4a10a81cbfec25f3dc6153bee11/protobuf-7.37.1-cp310-abi3-win_amd64.whl">protobuf  7.37.1</a><small>protobuf-7.37.1-cp310-abi3-win_amd64.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="pyreadline3-3.6.1-py3-none-any.whl" data-size=""><span>17</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/1f/98/73155707ee73a550a234698b22c785fae13a13eb36208bd3a9adbd4d0ac5/pyreadline3-3.6.1-py3-none-any.whl">pyreadline3  3.6.1</a><small>pyreadline3-3.6.1-py3-none-any.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="requests-2.34.2-py3-none-any.whl" data-size=""><span>18</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl">requests  2.34.2</a><small>requests-2.34.2-py3-none-any.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="setuptools-84.2.1-py3-none-any.whl" data-size=""><span>19</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/ef/55/6dc6d6bb953bdfc52519a0059592c52b6e3b8ad51cf8256dffceb55b0610/setuptools-84.2.1-py3-none-any.whl">setuptools  84.2.1</a><small>setuptools-84.2.1-py3-none-any.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="sympy-1.14.0-py3-none-any.whl" data-size=""><span>20</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl">sympy  1.14.0</a><small>sympy-1.14.0-py3-none-any.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="tokenizers-0.22.1-cp39-abi3-win_amd64.whl" data-size=""><span>21</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/b3/46/e33a8c93907b631a99377ef4c5f817ab453d0b34f93529421f42ff559671/tokenizers-0.22.1-cp39-abi3-win_amd64.whl">tokenizers  0.22.1</a><small>tokenizers-0.22.1-cp39-abi3-win_amd64.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="tqdm-4.70.2-py3-none-any.whl" data-size=""><span>22</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/62/3b/1be88874b4a3ba59026e1eb28bf3a1e9b56641162e86cbfd38baeb3282d9/tqdm-4.70.2-py3-none-any.whl">tqdm  4.70.2</a><small>tqdm-4.70.2-py3-none-any.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="typing_extensions-4.16.0-py3-none-any.whl" data-size=""><span>23</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl">typing_extensions  4.16.0</a><small>typing_extensions-4.16.0-py3-none-any.whl</small></div><span class="mark">WHL</span></div>
+<div class="file" data-name="urllib3-2.8.1-py3-none-any.whl" data-size=""><span>24</span><div><a target="_blank" rel="noopener" href="https://files.pythonhosted.org/packages/2a/6c/4df62db7d535c9b55abf7dfc92f86f15234eb82f7f45ce9ffc2be9f70743/urllib3-2.8.1-py3-none-any.whl">urllib3  2.8.1</a><small>urllib3-2.8.1-py3-none-any.whl</small></div><span class="mark">WHL</span></div>
+<div class="bar"><label class="pick">保存したファイルを選んで確認<input type="file" multiple></label><output aria-live="polite">任意・複数選択可</output></div><small>この一覧では選んだファイルの名前と、サイズ表示があるものは容量も確認します。ファイルは送信されません。内容の照合は導入時に行います。</small></div></details>
+<h3 class="sub">B　日本語対応モデルを1種類選ぶ</h3>
+<p>初めて使う方には <b>small</b> を推奨します。下の4件を本体フォルダの <code>models\small</code> に保存します。内容が表示される場合は、右クリックから「名前を付けてリンク先を保存」を選んでください。</p>
+<p class="muted">提供元　<a target="_blank" rel="noopener" href="https://huggingface.co/Systran/faster-whisper-small">Systran / Hugging Face</a>　約486 MB</p>
+<div class="files">
+<div class="file" data-name="config.json" data-size="2370"><span>01</span><div><a target="_blank" rel="noopener" href="https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/config.json?download=true">config.json</a></div><span class="mark">2.4 kB</span></div>
+<div class="file" data-name="vocabulary.txt" data-size="459861"><span>02</span><div><a target="_blank" rel="noopener" href="https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/vocabulary.txt?download=true">vocabulary.txt</a></div><span class="mark">0.5 MB</span></div>
+<div class="file" data-name="tokenizer.json" data-size="2203239"><span>03</span><div><a target="_blank" rel="noopener" href="https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/tokenizer.json?download=true">tokenizer.json</a></div><span class="mark">2.2 MB</span></div>
+<div class="file" data-name="model.bin" data-size="483546902"><span>04</span><div><a target="_blank" rel="noopener" href="https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/model.bin?download=true">model.bin</a></div><span class="mark">483.5 MB</span></div>
+<div class="bar"><label class="pick">保存したファイルを選んで確認<input type="file" multiple></label><output aria-live="polite">任意・複数選択可</output></div><small>この一覧では選んだファイルの名前と、サイズ表示があるものは容量も確認します。ファイルは送信されません。内容の照合は導入時に行います。</small></div>
+<details><summary>代わりに large-v3 を使用する場合　約3.1 GB</summary>
+<p>次の5件を <code>models\large-v3</code> に保存します。small と同名のファイルがあるため、別々のフォルダで管理してください。</p><div class="files">
+<div class="file" data-name="preprocessor_config.json" data-size="340"><span>01</span><div><a target="_blank" rel="noopener" href="https://huggingface.co/Systran/faster-whisper-large-v3/resolve/edaa852ec7e145841d8ffdb056a99866b5f0a478/preprocessor_config.json?download=true">preprocessor_config.json</a></div><span class="mark">0.3 kB</span></div>
+<div class="file" data-name="config.json" data-size="2394"><span>02</span><div><a target="_blank" rel="noopener" href="https://huggingface.co/Systran/faster-whisper-large-v3/resolve/edaa852ec7e145841d8ffdb056a99866b5f0a478/config.json?download=true">config.json</a></div><span class="mark">2.4 kB</span></div>
+<div class="file" data-name="vocabulary.json" data-size="1068114"><span>03</span><div><a target="_blank" rel="noopener" href="https://huggingface.co/Systran/faster-whisper-large-v3/resolve/edaa852ec7e145841d8ffdb056a99866b5f0a478/vocabulary.json?download=true">vocabulary.json</a></div><span class="mark">1.1 MB</span></div>
+<div class="file" data-name="tokenizer.json" data-size="2480617"><span>04</span><div><a target="_blank" rel="noopener" href="https://huggingface.co/Systran/faster-whisper-large-v3/resolve/edaa852ec7e145841d8ffdb056a99866b5f0a478/tokenizer.json?download=true">tokenizer.json</a></div><span class="mark">2.5 MB</span></div>
+<div class="file" data-name="model.bin" data-size="3087284237"><span>05</span><div><a target="_blank" rel="noopener" href="https://huggingface.co/Systran/faster-whisper-large-v3/resolve/edaa852ec7e145841d8ffdb056a99866b5f0a478/model.bin?download=true">model.bin</a></div><span class="mark">3087.3 MB</span></div>
+<div class="bar"><label class="pick">保存したファイルを選んで確認<input type="file" multiple></label><output aria-live="polite">任意・複数選択可</output></div><small>この一覧では選んだファイルの名前と、サイズ表示があるものは容量も確認します。ファイルは送信されません。内容の照合は導入時に行います。</small></div></details>
+<h3 class="sub">C　アプリで認識を確認する</h3>
+<ol>
+<li>会話の音声をタイムラインに置き「字幕 → 自動字幕を生成…」を選びます。</li>
+<li>音声レーンと日本語モデルを選択します。モデル保存先は <code>small</code> などの1つ上の <code>models</code> です。「導入・照合」を押します。</li>
+<li><b class="automatic">自動</b>選択したモデルを照合し、認識エンジンを配置します。</li>
+<li>完了したら「自動字幕を生成」を押し、字幕レーンの文章を確認します。</li>
+</ol>
+</section>
+<p class="muted">トラブルへの対処や更新・削除の方法は <a href="インストール手順.txt">インストール手順.txt</a>、開発のきっかけは <a href="README.txt">README.txt</a>、外部ソフトについては <a href="THIRD_PARTY.md">THIRD_PARTY.md</a> をご覧ください。Apple ProRes の入出力には対応していません。</p>
+<a href="#runtime">起動用ファイルに戻る ↑</a>
+</main>
+<script>
+for(const box of document.querySelectorAll('.files')){
+ const pick=box.querySelector('input'), rows=Array.from(box.querySelectorAll('.file'));
+ pick.addEventListener('change',()=>{
+  const names=new Map(Array.from(pick.files,f=>[f.name.toLowerCase(),f.size]));
+  let count=0;
+  for(const row of rows){
+   const n=names.get(row.dataset.name.toLowerCase());
+   const ok=n!==undefined && (!row.dataset.size || n===Number(row.dataset.size));
+   row.classList.toggle('match',ok);
+   row.querySelector('.mark').textContent=ok?'選択済み':n===undefined?'未選択':'サイズ違い';
+   if(ok)count++;
+  }
+  box.querySelector('output').textContent=count+' / '+rows.length+' 件を確認';
+ });
+}
+</script>
+</body>
+</html>

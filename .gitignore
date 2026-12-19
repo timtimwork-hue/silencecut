@@ -1,0 +1,17 @@
+# Local runtime and personal project data
+/App/Runtime/
+/downloads/
+/models/
+/ffmpeg*/
+/App/体験用/
+/素材/
+/プロジェクト/
+__pycache__/
+*.py[cod]
+*.whl
+*.zip
+*.exe
+*.dll
+.venv/
+.env
+.silencecut-local.json

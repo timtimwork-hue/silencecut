@@ -3,11 +3,11 @@
 from copy import deepcopy
 from pathlib import Path
 
-import yaml
-from PySide6.QtCore import QSettings
-from PySide6.QtGui import QColor, QTextCursor
+from PySide6.QtCore import QSettings, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QImage, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
+    QAbstractItemView,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -24,25 +24,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import asr, external, captions, storage
+from . import asr, caption_actions, external, captions, storage, term_store
 from . import model as m
 from . import subtitle_files as files
 from . import transcript as tr
 from .playback import LiveMonitor
-from .widgets import Worker, box, button, error, label, spin
+from .widgets import Screen, Worker, box, button, error, label, spin
 
 YES, NO = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
-
-
-def dictionary(owner):
-    return (owner.folder or asr.DATA) / "dictionary.yml"
-
-
-def read_dictionary(owner):
-    path = dictionary(owner)
-    if not path.is_file():
-        path = asr.DATA / "dictionary.yml"
-    return path.read_text(encoding="utf-8-sig") if path.is_file() else "terms: []\n"
 
 
 class Generate(QDialog):
@@ -174,7 +163,6 @@ class Generate(QDialog):
                 name=self.model.currentData(),
                 channel=self.channel.currentData(),
                 device=self.device.currentData(),
-                hints=files.hints(files.terms(read_dictionary(owner))),
             )
             self.launch(
                 lambda job: asr.recognize(snapshot, root, track, folder, job, **options),
@@ -498,10 +486,10 @@ def export_file(owner):
         fmt.addItem(title, ext)
     dlg.setLayout(
         box(
-            label("編集後の時刻と本文を UTF-8 で保存", "title"),
+            label("時刻と本文を UTF-8 で保存。辞書の伏字を反映します。", "title"),
             lane,
             fmt,
-            label("非表示のレーンも指定できます。書式の再現には焼き込みを使ってください。", "hint"),
+            label("手描きの範囲マスクは動画専用です。非表示レーンも選べます。", "hint"),
             box(1, button("閉じる", dlg.reject), button("保存先を選ぶ…", dlg.accept, "primary")),
             vertical=True,
             margin=14,
@@ -520,106 +508,143 @@ def export_file(owner):
     dlg.deleteLater()
 
 
-def dictionary_dialog(owner):
+def correct_names(owner, dlg, items):
+    """従来の読み・誤認識の置換だけは、原文を修正するため個別に確認する。"""
+    try:
+        changes = files.corrections(owner.s, items)
+        if not changes:
+            return QMessageBox.information(dlg, "表記修正", "置換対象がありません。")
+        check = QDialog(dlg)
+        check.setWindowTitle("字幕の修正候補")
+        body = QPlainTextEdit()
+        body.setReadOnly(True)
+        body.setPlainText("\n\n".join(a + "\n→ " + b for a, b in changes.values()))
+        check.setLayout(box(
+            label(f"{len(changes)} 件の字幕本文を修正します。対象の部分文字サイズはリセットされます。"),
+            body, box(1, button("やめる", check.reject), button("置換を確定", check.accept, "primary")),
+            vertical=True, margin=14))
+        check.resize(600, 430)
+        if check.exec():
+            dlg.reject()
+            owner.change(lambda p: files.apply_corrections(p, changes))
+            owner.note("字幕本文を修正しました。書式と伏字の適用には、もう一度「字幕再編」を押してください。")
+    except Exception as exc:
+        error(dlg, exc)
+
+
+def reorganize(owner):
+    # このボタンを押した時点で一度だけ読む。確認後の反映にも同じ内容を使用する。
+    path, entries = term_store.load(owner.folder)
     dlg = QDialog(owner)
-    dlg.setWindowTitle("認識用の辞書と字幕の一括修正")
-    dlg.resize(630, 445)
-    path = dictionary(owner)
-    entries = files.terms(read_dictionary(owner))
-    fields = ("word", "reading", "from")
-    code = QTableWidget(0, len(fields))
-    code.setHorizontalHeaderLabels(["正しい表記", "読み（任意）", "誤認識の例（任意）"])
-    code.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+    dlg.setWindowTitle("字幕再編")
+    dlg.resize(880, 600)
+    summary = label("", "title")
+    notes = label("", "hint")
+    notes.setWordWrap(True)
+    results = QPlainTextEdit()
+    results.setReadOnly(True)
+    results.setMaximumHeight(94)
+    results.setStyleSheet("QPlainTextEdit {background: #1a1b1e; padding: 6px; border: none;}")
+    table = QTableWidget(0, 3)
+    table.setHorizontalHeaderLabels(["レーン・開始", "変更前", "変更後"])
+    table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    table.verticalHeader().hide()
+    table.setColumnWidth(0, 160)
+    for col in (1, 2):
+        table.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeMode.Stretch)
+    sample = Screen()
+    sample.setFixedHeight(108)
+    previews = []
 
-    def add_row(item=None):
-        row = code.rowCount()
-        code.insertRow(row)
-        for j, field in enumerate(fields):
-            code.setItem(row, j, QTableWidgetItem((item or {}).get(field, "")))
-        code.setCurrentCell(row, 0)
+    def show_example(row, *_):
+        if 0 <= row < len(previews):
+            try:
+                sample.put(captions.paint(previews[row], 1920, 1080)[0])
+            except ValueError as exc:
+                sample.put(QImage(), str(exc))
 
-    for entry in entries:
-        add_row(entry)
-    add_row()
-    place = label(str(path), "hint")
-    place.setWordWrap(True)
+    table.currentCellChanged.connect(show_example)
+    commit = button("一括適用", dlg.accept, "primary")
+    changes = {}
 
-    def save(replace=False):
-        try:
-            entries = []
-            for i in range(code.rowCount()):
-                entry = {
-                    field: code.item(i, j).text().strip()
-                    for j, field in enumerate(fields)
-                    if code.item(i, j).text().strip()
-                }
-                if entry:
-                    entries.append(entry)
-            raw = yaml.safe_dump({"terms": entries}, allow_unicode=True, sort_keys=False)
-            items = files.terms(raw)
-            changes = files.corrections(owner.s, items)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            storage.atomic(path, raw)
-            owner.note("辞書を保存しました。")
-            if replace:
-                if not changes:
-                    return QMessageBox.information(dlg, "修正候補", "置換対象がありません。")
-                check = QDialog(dlg)
-                check.setWindowTitle("字幕の修正候補")
-                body = QPlainTextEdit()
-                body.setReadOnly(True)
-                body.setPlainText("\n\n".join(a + "\n→ " + b for a, b in changes.values()))
-                check.setLayout(
-                    box(
-                        label(f"{len(changes)} 件を置換します。対象の部分文字サイズはリセットされます。"),
-                        body,
-                        box(
-                            1,
-                            button("やめる", check.reject),
-                            button("置換を確定", check.accept, "primary"),
-                        ),
-                        vertical=True,
-                        margin=14,
-                    )
-                )
-                check.resize(600, 430)
-                if not check.exec():
-                    return
-                owner.change(lambda p: files.apply_corrections(p, changes))
-            dlg.accept()
-        except Exception as exc:
-            error(dlg, exc)
+    def refresh():
+        nonlocal changes
+        settings = caption_actions.rules(entries)
+        changes, counts, locked = caption_actions.plan(owner.s, entries)
+        affected = sum(counts.values())
+        summary.setText(f"字幕再編　　{affected} か所が一致　／　{len(changes)} 件を変更" +
+                        (f"　／　ロック中 {locked} 件を除外" if locked else ""))
+        rows = [f"{word}　× {counts[word]}　　{caption_actions.describe(value)}"
+                for word, value in settings.items() if counts[word]]
+        table.setRowCount(0)
+        previews.clear()
+        if not settings:
+            rows.append("外部の dictionary.tsv に原文・文字色・サイズ増減・マスク・伏字を入力し、"
+                        "保存して閉じた後にもう一度「字幕再編」を押してください。")
+        elif not affected:
+            rows.append("登録した表記に一致する語がありません。")
+        elif not changes:
+            rows.append("すべて反映済みです。")
+        if changes:
+            for c in sorted(owner.s["clips"], key=lambda item: (item["at"], item["track"])):
+                if c["id"] not in changes:
+                    continue
+                _, actions = changes[c["id"]]
+                before = captions.display(c)["text"]
+                style = caption_actions.effective(c["caption"], actions)
+                after = style["text"]
+                row = len(previews)
+                previews.append(style)
+                table.insertRow(row)
+                timing = f'{c["track"]}　{m.timecode(c["at"], owner.s)}'
+                for col, value in enumerate((timing, before, after + ("　（書式変更）" if before == after else ""))):
+                    item = QTableWidgetItem(value.replace("\n", "　"))
+                    item.setToolTip(value)
+                    table.setItem(row, col, item)
+            table.setCurrentCell(0, 0)
+        sample.setVisible(bool(changes))
+        table.setVisible(bool(changes))
+        results.setPlainText("\n".join(rows))
+        commit.setEnabled(bool(changes))
+        commit.setText("一括適用" if settings else "辞書の効果を解除")
+        notes.setText("現在のシーケンスの全字幕を原文から再計算します。辞書から外した効果や伏字も解除されます。"
+                      "手動の書式は保持し、Ctrl＋Z でまとめて戻せます。")
 
-    dlg.setLayout(
-        box(
-            label("人名・専門用語", "title"),
-            place,
-            label("表記と読みを認識のヒントに使い、読み・誤認識の例から修正候補を作ります。", "hint"),
-            box(
-                button("行を追加", add_row),
-                button("選択行を削除", lambda: code.removeRow(code.currentRow())),
-                1,
-            ),
-            (code, 1),
-            box(
-                button("閉じる", dlg.reject),
-                1,
-                button("保存して置換候補を見る…", lambda: save(True)),
-                button("辞書を保存", save, "primary"),
-            ),
-            vertical=True,
-            margin=14,
-        )
-    )
-    dlg.exec()
-    dlg.deleteLater()
+    def open_folder():
+        folder = path.parent
+        if not folder.is_dir() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+            error(dlg, f"辞書フォルダが見つかりません。\n{folder}\nこの場所に dictionary.tsv を置いてください。")
+
+    location = label(("作品専用　" if owner.folder == path.parent else "共通辞書　") + path.name, "hint")
+    location.setToolTip(str(path))
+    correct = button("表記の修正候補…", lambda: correct_names(owner, dlg, entries))
+    correct.setVisible(any((e.get("reading") or e.get("from")) and not e.get("mask") and
+                           not e.get("replacement") for e in entries))
+
+    dlg.setLayout(box(
+        box(summary, 1, location, button("辞書フォルダを開く", open_folder)),
+        label("大文字・小文字を区別して一致する部分に適用。重なるときは伏字を優先します。", "hint"),
+        results, (table, 1), sample, notes,
+        label("伏字は動画と字幕ファイルに反映します。音声、認識原文、編集用データには元の内容が残ります。", "hint"),
+        box(button("キャンセル", dlg.reject), correct, 1, commit),
+        vertical=True, margin=16, space=10,
+    ))
+    try:
+        refresh()
+        if dlg.exec() and changes:
+            owner.change(lambda p: caption_actions.apply(p, changes))
+            owner.note(f"字幕再編　{len(changes)} 件を反映しました。Ctrl＋Z で元に戻せます。")
+    finally:
+        dlg.deleteLater()
 
 
 def caption_tool(owner, action):
     if action == "export":
         return export_file(owner)
-    if action == "dictionary":
-        return dictionary_dialog(owner)
+    if action == "actions":
+        return reorganize(owner)
     c = m.clip(owner.s, owner.selected[-1] if owner.selected else None)
     if c["track"] not in captions.LANES:
         raise ValueError("字幕レーンのクリップを選んでください。")

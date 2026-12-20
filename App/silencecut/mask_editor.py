@@ -4,11 +4,74 @@ from pathlib import Path
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPolygon, QShortcut
-from PySide6.QtWidgets import QComboBox, QDialog, QSlider
+from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QListWidget, QSlider
 
-from . import geometry, keyframes, masks, model, preview
+from . import captions, clip_masks, geometry, keyframes, masks, model, preview
 from .canvas import Canvas
 from .widgets import Screen, box, button, error, label, panel, spin
+
+
+def dock_dialog(owner):
+    items = owner.p.get("undocked_masks", [])
+    if not items:
+        return owner.note("未接続のマスクはありません。帯を選んで「ドッキング解除」で保管できます。")
+    c = model.clip(owner.s, owner.selected[-1]) if len(owner.selected) == 1 else None
+    available = bool(c and c["track"].startswith(("T","V")))
+    detail = "タイムラインで接続先の動画・画像・字幕を1つ選んでください。"
+    if available:
+        lane = c["track"]
+        name = (captions.display(c)["text"].replace("\n", "  ") if lane in captions.LANES else
+                Path(owner.p["assets"][c["asset"]]["file"]).name)
+        span = owner.timeline.span
+        if span and span[0]["id"] == c["id"]:
+            _, start, stop = span
+        else:
+            frame = owner.head-c["at"] if c["at"] <= owner.head < model.end(c) else 0
+            lo, hi, _ = clip_masks.slot(c, frame)
+            start, stop = c["at"] + lo, c["at"] + hi
+        detail = f"接続先　{lane}　{name[:26]}　　{model.timecode(start, owner.s)} 〜 {model.timecode(stop, owner.s)}"
+        if owner.s["tracks"][lane]["lock"]:
+            detail, available = lane+" はロックされています。", False
+        elif any(c["at"]+a["at"] < stop and start < c["at"]+clip_masks.end(a) for a in clip_masks.parts(c)):
+            detail, available = "既存のマスクと重なります。空き区間を範囲選択してください。", False
+    dlg = QDialog(owner)
+    dlg.setWindowTitle("未接続マスク")
+    dlg.resize(585, 335)
+    listing = QListWidget()
+    for i, item in enumerate(items, 1):
+        mask = item["mask"]
+        listing.addItem(f'{i:02d}　{masks.MODES[mask["mode"]]}　／　{masks.SHAPES[mask["shape"]]}　　'
+                        f'{item["length"]} f　　キー {len(mask["keys"])} 個')
+    listing.setCurrentRow(0)
+    fit = QCheckBox("接続先の長さに合わせてキーフレームの時刻を調整")
+    fit.setChecked(True)
+    fit.setEnabled(available)
+    apply = button("ドッキング", dlg.accept, "primary")
+    apply.setEnabled(available)
+    dlg.setLayout(box(
+        label("未接続マスク", "title"),
+        label("未接続の間はプレビュー・書き出しに反映されません。作品と一緒に保存します。", "hint"),
+        (listing, 1), label(detail, "tag"), fit,
+        label("区間を指定する場合は、接続先を Shift ＋ ドラッグで選んでください。", "hint"),
+        box(button("未接続から削除", lambda: dlg.done(2), "flat", "Ctrl+Z で元に戻せます"),
+            1, button("キャンセル", dlg.reject), apply),
+        vertical=True, margin=16, space=10))
+    try:
+        result = dlg.exec()
+        key = items[listing.currentRow()]["id"]
+        if result == 2:
+            owner.change(lambda p: model.forget_mask(p, key))
+        elif result and available:
+            ident = c["id"]
+            attached = []
+            owner.change(lambda p: attached.append(model.dock_mask(p, ident, key, start, stop, fit.isChecked())))
+            if attached:
+                owner.selection_mode()
+                owner.pick_mask(ident, attached[0])
+                owner.seek(start)
+                owner.note("マスクをドッキングしました。水色の帯をダブルクリックで編集できます。")
+    finally:
+        dlg.deleteLater()
 
 
 class KeySlider(QSlider):
@@ -58,12 +121,19 @@ class MaskEditor(QDialog):
     def __init__(self, owner, clip, spec, n, back, source, warning=""):
         super().__init__(owner)
         self.clip, self.spec, self.sequence = clip, spec, owner.s
-        self.asset = owner.p["assets"][clip["asset"]]
+        self.title_mask = clip["track"] in captions.LANES
+        if self.title_mask:
+            source, self.left, self.top = source
+            self.asset = dict(width=source.width(), height=source.height())
+            name = captions.display(clip)["text"].replace("\n", "  ")[:36]
+        else:
+            self.asset = owner.p["assets"][clip["asset"]]
+            name = Path(self.asset["file"]).name
         self.frame = n - clip["at"]
         self.mask = clip.get("visual", {}).get("mask")
         self.history, self.future = [], []
         self.syncing = False
-        self.setWindowTitle("マスク　 — 　" + Path(self.asset["file"]).name)
+        self.setWindowTitle(("字幕マスク" if self.title_mask else "マスク") + "　 — 　" + name)
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         self.setSizeGripEnabled(True)
         self.plan = preview.backdrop(owner.root, owner.p["assets"], owner.s, spec, clip)
@@ -71,6 +141,8 @@ class MaskEditor(QDialog):
         self.finished.connect(self.pool.close)
         self.canvas = Canvas(self.asset, spec, geometry.defaults(), back, source)
         self.canvas.masking = self.canvas.cropping = True
+        if self.title_mask:
+            self.canvas.mask_template.update(mode="cutout")
         self.canvas.changed.connect(self.preview)
         self.canvas.committed.connect(self.commit_drag)
         self.result = Screen()
@@ -81,8 +153,11 @@ class MaskEditor(QDialog):
         self.mode = choices(masks.MODES)
         self.shape = choices(masks.SHAPES)
         self.strength = spin(24, 2, 200, 1, 0, " px")
-        self.strength.setToolTip("原本上のモザイクのブロック幅、またはぼかしの強さ")
+        self.strength.setToolTip(("短辺 1080 px 基準の" if self.title_mask else "原本上の") +
+                                 "モザイクのブロック幅、またはぼかしの強さ")
         self.strength.valueChanged.connect(self.change_options)
+        self.opacity = spin(100, 0, 100, 1, 0, " %")
+        self.opacity.valueChanged.connect(self.change_options)
         self.mode.currentIndexChanged.connect(self.change_options)
         self.shape.currentIndexChanged.connect(self.change_options)
         self.ease = choices(keyframes.MODES)
@@ -112,7 +187,7 @@ class MaskEditor(QDialog):
         self.apply_button.setDefault(True)
         left = panel(
             box(
-                label("原本で範囲を指定", "title"),
+                label("字幕で範囲を指定" if self.title_mask else "原本で範囲を指定", "title"),
                 1,
                 self.undo,
                 self.redo,
@@ -133,10 +208,11 @@ class MaskEditor(QDialog):
             margin=11,
         )
         right = panel(
-            label("マスク", "title"),
+            label("字幕マスク" if self.title_mask else "マスク", "title"),
             box(label("効果"), (self.mode, 1)),
             box(label("形状"), (self.shape, 1)),
             box(label("強さ"), (self.strength, 1)),
+            box(label("マスクの不透明度"), (self.opacity, 1)),
             box(self.center, 1, self.clear),
             label("位置と大きさのキーフレーム", "title"),
             self.hint,
@@ -149,7 +225,7 @@ class MaskEditor(QDialog):
         right.setFixedWidth(294)
         self.setLayout(
             box(
-                box(label(clip["track"], "tag"), (label(Path(self.asset["file"]).name), 1), self.time),
+                box(label(clip["track"], "tag"), (label(name), 1), self.time),
                 box((left, 1), right, space=8),
                 box((label(warning, "hint"), 1), button("キャンセル", self.reject), self.apply_button),
                 margin=14,
@@ -170,7 +246,7 @@ class MaskEditor(QDialog):
             session = preview.Session(self.plan, n, n + 1)
             try:
                 back = self.pool.picture(session, n)
-                source = self.pool.layer(session, n, self.clip)
+                source = self.canvas.source if self.title_mask else self.pool.layer(session, n, self.clip)
             except Exception as exc:
                 self.refresh()
                 return error(self, exc)
@@ -208,10 +284,15 @@ class MaskEditor(QDialog):
         options = dict(
             mode=self.mode.currentData(), shape=self.shape.currentData(), strength=self.strength.value()
         )
+        if self.opacity.value() != 100:
+            options["opacity"] = self.opacity.value()
         self.canvas.mask_template = dict(masks.defaults(), **options)
         self.strength.setEnabled(options["mode"] != "cutout")
         if self.mask:
-            self.change(dict(self.mask, **options))
+            value = dict(self.mask, **options)
+            if "opacity" not in options:
+                value.pop("opacity", None)
+            self.change(value)
 
     def jump(self, direction):
         keys = [t for t in self.slider.keys if (t - self.frame) * direction > 0]
@@ -240,6 +321,7 @@ class MaskEditor(QDialog):
         self.mode.setCurrentIndex(self.mode.findData(options["mode"]))
         self.shape.setCurrentIndex(self.shape.findData(options["shape"]))
         self.strength.setValue(options["strength"])
+        self.opacity.setValue(options.get("opacity", 100))
         self.strength.setEnabled(options["mode"] != "cutout")
         self.center.setEnabled(not current)
         self.clear.setEnabled(bool(current))
@@ -265,7 +347,7 @@ class MaskEditor(QDialog):
             if points
             else "現在は固定です。動かすには「◇ キーを追加」を押し、別の時刻で枠を調整します。"
             if current
-            else "原本をドラッグして範囲を囲むか、「中央に作成」を押してください。"
+            else ("字幕" if self.title_mask else "原本") + "をドラッグして範囲を囲むか、「中央に作成」を押してください。"
         )
         self.syncing = False
         self.preview()
@@ -280,14 +362,22 @@ class MaskEditor(QDialog):
         else:
             self.size_label.setText("")
         try:
-            c.mask_image = masks.apply(c.source, mask)
+            if self.title_mask:
+                c.mask_image = captions.masked_image(c.source, mask, self.spec["width"], self.spec["height"])
+            else:
+                c.mask_image = masks.apply(c.source, mask)
         except Exception as exc:
             self.apply_button.setEnabled(False)
             self.hint.setText("マスクを描画できません。 " + str(exc))
             return
         c.update()
+        if self.title_mask:
+            image = masks.faded(c.mask_image, self.clip.get("opacity", 100))
+            self.result.put(captions.composite(c.back, (image, self.left, self.top)))
+            return
         visual = keyframes.visual(self.clip, self.clip["at"] + self.frame)
         image = QImage(c.back)
         with QPainter(image) as painter:
-            preview.overlay(painter, c.mask_image, self.asset, self.spec, visual, masked=True)
+            preview.overlay(painter, c.mask_image, self.asset, self.spec, visual, masked=True,
+                            opacity=self.clip.get("opacity", 100))
         self.result.put(image)

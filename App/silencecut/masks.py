@@ -33,7 +33,9 @@ def validate(mask):
 
     if (
         not isinstance(mask, dict)
-        or set(mask) != set(defaults())
+        or set(mask) - {"opacity"} != set(defaults())
+        or type(mask.get("opacity", 100)) is not int
+        or not 0 <= mask.get("opacity", 100) <= 100
         or not isinstance(mask["mode"], str)
         or mask["mode"] not in MODES
         or not isinstance(mask["shape"], str)
@@ -92,21 +94,24 @@ def pixels(mask, width, height):
     return x, y, max(1, int(right * width + 0.5) - x), max(1, int(bottom * height + 0.5) - y)
 
 
-def effect(mask):
+def effect(mask, alpha=False):
     strength = mask["strength"]
+    planes = 15 if alpha else 7
     if mask["mode"] == "mosaic":
-        return "pixelize", f"width={strength}:height={strength}:planes=7"
-    return "gblur", f"sigma={strength}:planes=7"
+        return "pixelize", f"width={strength}:height={strength}:planes={planes}"
+    return "gblur", f"sigma={strength}:planes={planes}"
 
 
-def filtered(image, mask):
+def filtered(image, mask, alpha=False):
     """PyAV の同じフィルタを再利用。ドラッグ中は範囲だけを再合成する。"""
-    name, args = effect(mask)
+    name, args = effect(mask, alpha)
     signature = image.width(), image.height(), name, args
     stamp = signature, image.cacheKey()
     if getattr(_cache, "stamp", None) == stamp:
         return _cache.image
-    source = image.convertToFormat(QImage.Format.Format_RGBA8888)
+    # 透明な字幕は乗算済みの色と不透明度を一緒に加工し、白い字の輪郭も隠す。
+    fmt = QImage.Format.Format_RGBA8888_Premultiplied if alpha else QImage.Format.Format_RGBA8888
+    source = image.convertToFormat(fmt)
     array = np.frombuffer(source.constBits(), np.uint8).reshape(source.height(), source.width(), 4)
     frame = av.VideoFrame.from_ndarray(array, format="rgba")
     frame.time_base = Fraction(1, 30)
@@ -124,30 +129,45 @@ def filtered(image, mask):
     _cache.graph.push(frame)
     out = _cache.graph.pull().to_ndarray(format="rgba")
     _cache.image = QImage(
-        out.data, out.shape[1], out.shape[0], out.strides[0], QImage.Format.Format_RGBA8888
+        out.data, out.shape[1], out.shape[0], out.strides[0], fmt
     ).copy()
     _cache.stamp = stamp
     return _cache.image
 
 
-def apply(image, mask):
-    if not mask:
+def faded(image, opacity):
+    if opacity == 100:
         return image
+    result = QImage(image.size(), QImage.Format.Format_ARGB32_Premultiplied)
+    result.fill(Qt.GlobalColor.transparent)
+    if opacity:
+        with QPainter(result) as painter:
+            painter.setOpacity(opacity/100)
+            painter.drawImage(0, 0, image)
+    return result
+
+
+def apply(image, mask, *, alpha=False):
+    if not mask or mask.get("opacity") == 0:
+        return image
+    opacity = mask.get("opacity", 100)
     path = QPainterPath()
     bounds = QRectF(*pixels(mask, image.width(), image.height()))
     if mask["shape"] == "ellipse":
         path.addEllipse(bounds)
     else:
         path.addRect(bounds)
+    fmt = QImage.Format.Format_ARGB32_Premultiplied if alpha else QImage.Format.Format_ARGB32
     if mask["mode"] == "cutout":
-        result = QImage(image.size(), QImage.Format.Format_ARGB32)
-        result.fill(Qt.GlobalColor.transparent)
+        result = faded(image, 100-opacity)
         layer = image
     else:
-        result = QImage(image).convertToFormat(QImage.Format.Format_ARGB32)
-        layer = filtered(image, mask)
+        result = QImage(image).convertToFormat(fmt)
+        layer = filtered(image, mask, alpha)
     with QPainter(result) as painter:
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+        if mask["mode"] != "cutout":
+            painter.setOpacity(opacity/100)
         painter.setClipPath(path)
         painter.drawImage(0, 0, layer)
     return result
@@ -178,14 +198,18 @@ def coverage(mask, offset, count):
 def filters(lines, source, mask, label, offset, count):
     """原本の向きで合成してからクロップ・倍率・レーン合成を適用。元の透過も保持する。"""
     validate(mask)
+    opacity = mask.get("opacity", 100)
+    if not opacity:
+        return source
     test = coverage(mask, offset, count)
     base, matte, fx = (f"[{label}{k}]" for k in ("base", "matte", "fx"))
     if mask["mode"] == "cutout":
         lines.append(f"{source},format=gbrap,split=2{base}[{label}alpha]")
-        lines.append(f"[{label}alpha]alphaextract,geq=lum='({test})*p(X,Y)':i=nearest{matte}")
+        weight = f"(1-{opacity}/100+({test})*{opacity}/100)" if opacity < 100 else f"({test})"
+        lines.append(f"[{label}alpha]alphaextract,geq=lum='{weight}*p(X,Y)':i=nearest{matte}")
         return f"{base}{matte}alphamerge"
     name, args = effect(mask)
     lines.append(f"{source},format=gbrap,split=3{base}[{label}input][{label}gray]")
     lines.append(f"[{label}input]{name}={args}{fx}")
-    lines.append(f"[{label}gray]alphaextract,geq=lum='({test})*255',format=gbrap{matte}")
+    lines.append(f"[{label}gray]alphaextract,geq=lum='({test})*{round(255*opacity/100)}',format=gbrap{matte}")
     return f"{base}{fx}{matte}maskedmerge=planes=7"

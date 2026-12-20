@@ -4,7 +4,7 @@ from copy import deepcopy
 from fractions import Fraction
 from uuid import uuid4
 
-from . import captions, geometry, keyframes
+from . import caption_actions, clip_masks, captions, geometry, keyframes
 
 SR = 48000
 DEFAULTS = dict(db=-45.0, minimum=0.6, before=0.1, after=0.1)
@@ -137,6 +137,10 @@ def check(s, assets, clips=None):
             raise ValueError("クリップの識別子またはトラックが不正です。")
         ids.add(c["id"])
         keyframes.validate(c)
+        if "opacity" in c and (not t.startswith(("V", "T")) or type(c["opacity"]) is not int
+                               or not 0 <= c["opacity"] <= 100):
+            raise ValueError("不透明度を 0〜100% で指定してください。")
+        clip_masks.validate(c)
         if (
             c["length"] < 1
             or min(c["in"], c["at"]) < 0
@@ -149,6 +153,7 @@ def check(s, assets, clips=None):
             if c["link"] or c["in"] != 0 or type(c["at"]) is not int or type(c["length"]) is not int:
                 raise ValueError("字幕の区間が不正です。")
             captions.validate(c["caption"])
+            caption_actions.validate(c)
             if "portrait" in c:
                 captions.validate(c["portrait"])
                 if c["portrait"]["text"] != c["caption"]["text"]:
@@ -196,6 +201,12 @@ def set_caption(p, at, stop, settings, ident=None, lane=None, portrait=False):
     )
     if prev and "speech" in prev:
         c["speech"] = dict(prev["speech"], edited=True)
+    if prev and "masks" in prev:
+        clip_masks.retain(c, prev, 0 if c["length"] == prev["length"] else at - prev["at"])
+    if prev:
+        caption_actions.remap(c, prev, settings["text"])
+        if "opacity" in prev:
+            c["opacity"] = prev["opacity"]
     if prev and (portrait or "portrait" in prev):
         old = prev["caption"]
         other = old if portrait else prev["portrait"]
@@ -235,9 +246,98 @@ def edit_key(p, ident, frame, changes=None, **options):
     return ident
 
 
+def edit_mask(p, ident, part, op, pos=0, *, stop=None, mask=None):
+    """本体の編集履歴とロックを共有。既存のマスクを初めて編集したときに新形式に変換。"""
+    s = active(p)
+    original = clip(s, ident)
+    c = deepcopy(original)
+    if not c["track"].startswith(("V", "T")):
+        raise ValueError("マスクを重ねる動画・画像・字幕を選択してください。")
+    unlocked(s, c["track"])
+    if c.get("visual", {}).get("mask"):
+        c["masks"] = clip_masks.parts(c)
+        c["visual"].pop("mask")
+        if c["visual"] == geometry.defaults():
+            del c["visual"]
+    if op == "put":
+        selected = clip_masks.put(c, pos - c["at"], stop - c["at"], mask, part)
+    else:
+        selected = clip_masks.edit(c, part, op, pos - c["at"])
+    if "speech" in c:
+        c["speech"]["edited"] = True
+    if c != original:
+        original.clear()
+        original.update(c)
+        p["version"] = max(7, p["version"])
+    return selected
+
+
+def set_opacity(p, ident, value, part=None):
+    s = active(p)
+    c = clip(s, ident)
+    unlocked(s, c["track"])
+    if not c["track"].startswith(("V", "T")) or type(value) is not int or not 0 <= value <= 100:
+        raise ValueError("動画・画像・字幕またはマスクの不透明度を 0〜100% で指定してください。")
+    item = clip_masks.find(c, part) if part else None
+    obj = dict(item["mask"]) if item else c
+    if value == obj.get("opacity", 100):
+        return
+    if value == 100:
+        obj.pop("opacity", None)
+    else:
+        obj["opacity"] = value
+    if item:
+        edit_mask(p, ident, part, "put", c["at"] + item["at"], stop=c["at"]+clip_masks.end(item), mask=obj)
+    if "speech" in c:
+        c["speech"]["edited"] = True
+    p["version"] = max(7, p["version"])
+
+
+def undock_mask(p, ident, part):
+    item = clip_masks.find(clip(active(p), ident), part)
+    saved = dict(id=uid(), length=item["length"], mask=deepcopy(item["mask"]))
+    edit_mask(p, ident, part, "delete")
+    p.setdefault("undocked_masks", []).append(saved)
+    return saved["id"]
+
+
+def stored_mask(p, key):
+    for item in p.get("undocked_masks", ()):
+        if item["id"] == key:
+            return item
+    raise ValueError("未接続のマスクを選択してください。")
+
+
+def forget_mask(p, key):
+    item = stored_mask(p, key)
+    p["undocked_masks"].remove(item)
+    if not p["undocked_masks"]:
+        del p["undocked_masks"]
+
+
+def dock_mask(p, ident, key, start, stop, fit=True):
+    item = stored_mask(p, key)
+    if stop <= start or (not fit and item["length"] > stop-start):
+        raise ValueError("マスクが収まりません。適用区間を広げるか、長さを合わせてください。")
+    if not fit:
+        stop = start + item["length"]
+    part = edit_mask(p, ident, None, "put", start, stop=stop, mask=clip_masks.fit(item, stop-start))
+    forget_mask(p, key)
+    return part
+
+
 def set_mask(p, ident, mask):
     s = active(p)
-    visual = dict(clip(s, ident).get("visual") or geometry.defaults())
+    c = clip(s, ident)
+    if c["track"] in captions.LANES or c.get("masks"):
+        if len(c.get("masks", ())) > 1:
+            raise ValueError("編集するマスククリップを選択してください。")
+        part = next(iter(c.get("masks", ())), None)
+        start = c["at"] + part["at"] if part else c["at"]
+        edit_mask(p, ident, part and part["id"], "put", start,
+                          stop=start + (part or c)["length"], mask=mask)
+        return ident
+    visual = dict(c.get("visual") or geometry.defaults())
     if mask is None:
         visual.pop("mask", None)
     else:
@@ -300,6 +400,9 @@ def edit(s, assets, ident, op, pos=0, dest=None, partner=None):
             tail = dict(deepcopy(x), id=uid(), link=link, at=pos, length=end(x) - pos)
             x["length"] = pos - x["at"]
             keyframes.shift_start(tail, x["length"])
+            if "masks" in x:
+                clip_masks.retain(tail, x, x["length"])
+                clip_masks.retain(x, x, 0)
             if x["track"] not in captions.LANES and not assets[x["asset"]].get("still"):
                 tail["in"] += x["length"]
             new["clips"].append(tail)
@@ -328,14 +431,19 @@ def edit(s, assets, ident, op, pos=0, dest=None, partner=None):
     elif op in ("left", "right", "move"):
         delta = pos - c["at"]
         for x in peers:
+            original = dict(x) if "masks" in x else None
             if op == "right":
                 x["length"] = pos - x["at"]
+                if original:
+                    clip_masks.retain(x, original, 0)
             elif op == "left":
                 keyframes.shift_start(x, delta)
                 if x["track"] not in captions.LANES and not assets[x["asset"]].get("still"):
                     x["in"] += delta
                 x["length"] -= delta
                 x["at"] = pos
+                if original:
+                    clip_masks.retain(x, original, delta)
             else:
                 x["at"] += delta
                 if dest:

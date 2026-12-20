@@ -95,6 +95,9 @@ def values(c, frame):
 
 
 def visual(c, n):
+    if c.get("masks"):
+        from .clip_masks import visual_clip
+        c = visual_clip(c, n)
     v = c.get("visual") or geometry.defaults()
     if v.get("mask", {}).get("keys"):
         from .masks import at

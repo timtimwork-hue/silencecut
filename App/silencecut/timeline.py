@@ -7,6 +7,7 @@ from PySide6.QtCore import QPoint, QRect, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap, QPolygon
 from PySide6.QtWidgets import QAbstractScrollArea, QToolTip
 
+from . import clip_masks, captions, masks
 from . import keyframes as kf
 from .model import end, group, length, rate, timecode
 
@@ -65,6 +66,9 @@ class Timeline(QAbstractScrollArea):
     picked = Signal(list)
     adjust = Signal(str, int)
     caption = Signal(str, int)
+    maskPicked = Signal(str, str)
+    maskOpen = Signal(str, str, int)
+    maskOperation = Signal(str, str, str, int)
     rangeChanged = Signal()
     operation = Signal(str, str, int, str)
     switch = Signal(str, str)
@@ -81,6 +85,8 @@ class Timeline(QAbstractScrollArea):
         self.s = None
         self.ppf, self.row = 3.0, 30
         self.head, self.selected = 0, []
+        self.mask_key = None
+        self.overlays = []
         self.drag, self.ghost, self.drop = None, None, None
         self.background = self.background_key = None
         self.razor = False
@@ -99,6 +105,7 @@ class Timeline(QAbstractScrollArea):
             s["tracks"],
             key=lambda t: (-1, int(t[1:])) if t.startswith("T") else (0, -int(t[1:])) if t[0] == "V" else (1, int(t[1:])),
         )
+        self.overlays = [clip_masks.layer(c, part) for c in s["clips"] for part in clip_masks.parts(c)]
         self.layout_view()
 
     def layout_view(self):
@@ -160,14 +167,28 @@ class Timeline(QAbstractScrollArea):
 
     def box(self, c):
         x = self.xpos(c["at"])
-        return QRect(
-            x, self.ytop(self.names.index(c["track"])) + 2, max(2, self.xpos(end(c)) - x - 1), self.row - 3
-        )
+        height = min(12, max(7, self.row // 3)) if "owner" in c else self.row - 3
+        return QRect(x, self.ytop(self.names.index(c["track"])) + 2,
+                     max(2, self.xpos(end(c)) - x - 1), height)
 
     def hit(self, pos):
         if pos.x() < LEFT or pos.y() < RULER:
             return None, None
+        lane = self.track_at(pos.y())
+        if not lane:
+            return None, None
+        if lane.startswith(("V", "T")) and not self.ranging:
+            for part in self.overlays:
+                if part["track"] != lane:
+                    continue
+                box = self.box(part)
+                if box.contains(pos):
+                    margin = min(7, box.width()//4)
+                    return part, ("left" if pos.x()-box.left() < margin else
+                                  "right" if box.right()-pos.x() < margin else "move")
         for c in reversed(self.s["clips"]):
+            if c["track"] != lane:
+                continue
             rect = self.box(c)
             if rect.contains(pos):
                 margin = min(6, rect.width() // 4)
@@ -237,6 +258,7 @@ class Timeline(QAbstractScrollArea):
             self.horizontalScrollBar().value(),
             self.verticalScrollBar().value(),
             tuple(self.selected),
+            self.mask_key,
             len(self.waves),
             self.drop,
             self.ghost.getRect() if self.ghost else None,
@@ -347,20 +369,52 @@ class Timeline(QAbstractScrollArea):
             if video or rect.height() >= 39:
                 p.setPen(QColor("#0a1c29"))
                 label = (
-                    c["caption"]["text"].replace("\n", "  ")
+                    ("マスク  " if c.get("masks") else "") +
+                    ("辞書  " if c.get("actions") else "") + captions.display(c)["text"].replace("\n", "  ")
                     if subtitle
                     else (
                         ("∞  " if c["link"] else "")
-                        + ("マスク  " if c.get("visual", {}).get("mask") else "fx  " if c.get("visual") else "")
+                        + ("マスク  " if clip_masks.parts(c) else "fx  " if c.get("visual") else "")
                         + Path(self.assets[c["asset"]]["file"]).name
                     )
                 )
-                p.drawText(rect.adjusted(7, 1, -4, 0), Qt.AlignmentFlag.AlignVCenter, label)
+                top = min(12, max(7, self.row // 3)) if clip_masks.parts(c) else 1
+                # 小さい行でも文字の下端と選択枠を重ねない。
+                if top > 1 and rect.height() - top < 18:
+                    font = p.font()
+                    font.setPixelSize(max(10, rect.height() - top - 4))
+                    p.setFont(font)
+                p.drawText(rect.adjusted(7, top-1, -4, -2), Qt.AlignmentFlag.AlignVCenter, label)
             if chosen:
                 p.setPen(QPen(QColor("#ffffff"), 2))
                 p.drawRect(rect.adjusted(1, 1, -1, -1))
             if not subtitle and (c.get("keyframes") or chosen and self.key_mode):
                 self.draw_keys(p, c, rect, w)
+            p.restore()
+        for layer in self.overlays:
+            rect = self.box(layer)
+            if rect.right() < LEFT or rect.x() > w:
+                continue
+            c, part = layer["owner"], layer["part"]
+            state = self.s["tracks"][c["track"]]
+            chosen = self.mask_key == (c["id"], part["id"])
+            mask = part["mask"]
+            p.save()
+            p.setClipRect(rect, Qt.ClipOperation.IntersectClip)
+            if state["off"] or state["lock"]:
+                p.setOpacity(0.48)
+            p.fillRect(rect, QColor("#146961"))
+            p.fillRect(rect.adjusted(1, 1, -1, -1), QColor("#6cf9df" if chosen else "#4ed6c0"))
+            p.setPen(QColor("#133433"))
+            p.setBrush(QColor("#fff0a0"))
+            for point in mask["keys"]:
+                if 0 <= point["frame"] < part["length"]:
+                    x = max(rect.left()+4, min(rect.right()-4, self.xpos(layer["at"]+point["frame"])))
+                    y = rect.center().y()
+                    p.drawPolygon(QPolygon([QPoint(x+dx, y+dy) for dx, dy in ((0,-3),(3,0),(0,3),(-3,0))]))
+            if chosen:
+                for x in (rect.left(), rect.right()-2):
+                    p.fillRect(x, rect.y(), 3, rect.height(), QColor("#ffffff"))
             p.restore()
         if self.ghost:
             p.setPen(QPen(QColor("#f8faff"), 2, Qt.PenStyle.DashLine))
@@ -461,7 +515,16 @@ class Timeline(QAbstractScrollArea):
             return
         c, op = self.hit(pos)
         n = self.frame_at(x)
-        if c and (self.ranging or event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
+        if c and "owner" in c and not self.razor and event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            c = c["owner"]
+        if c and "owner" in c:
+            owner = c["owner"]["id"]
+            self.maskPicked.emit(owner, c["id"])
+            if self.razor:
+                self.maskOperation.emit(owner, c["id"], "split", n)
+            elif event.button() == Qt.MouseButton.LeftButton:
+                self.drag = (c, op, pos, n)
+        elif c and (self.ranging or event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
             self.picked.emit([c["id"]])
             self.drag = (c, "range", pos, n)
             self.select_range(c, n, n)
@@ -486,7 +549,7 @@ class Timeline(QAbstractScrollArea):
                 self.seek.emit(c["at"]+f)
                 self.key_drag = (c, f, f, {}, pos, new)
         elif c:
-            ids = self.selected[:] if event.modifiers() & Qt.KeyboardModifier.ControlModifier else []
+            ids = self.selected[:] if not self.mask_key and event.modifiers() & Qt.KeyboardModifier.ControlModifier else []
             if c["id"] in ids:
                 ids.remove(c["id"])
             else:
@@ -505,7 +568,10 @@ class Timeline(QAbstractScrollArea):
             c, _ = self.hit(pos)
             if self.key_hit(c, pos) is not None:
                 return
-            if (lane := self.track_at(pos.y())) and lane.startswith("T") and pos.x() >= LEFT:
+            if c and "owner" in c:
+                self.drag = self.ghost = None
+                self.maskOpen.emit(c["owner"]["id"], c["id"], self.frame_at(pos.x()))
+            elif (lane := self.track_at(pos.y())) and lane.startswith("T") and pos.x() >= LEFT:
                 self.drag = self.ghost = None
                 self.caption.emit(c["id"] if c else lane, self.frame_at(pos.x()))
             elif c and c["track"].startswith("V"):
@@ -540,6 +606,15 @@ class Timeline(QAbstractScrollArea):
             elif op == "seek":
                 self.seek.emit(self.frame_at(x))
             elif (pos - start).manhattanLength() >= 4:
+                if "owner" in c:
+                    owner, part = c["owner"], c["part"]
+                    pos = self.frame_at(x) - owner["at"]
+                    if op == "move":
+                        pos += c["at"] - n
+                    lo, hi = clip_masks.placement(part, op, pos, *clip_masks.bounds(owner, part))
+                    self.ghost = self.box(dict(c, at=owner["at"]+lo, length=hi-lo))
+                    self.viewport().update()
+                    return
                 self.ghost = self.box(c)
                 if op == "left":
                     self.ghost.setLeft(x)
@@ -552,6 +627,11 @@ class Timeline(QAbstractScrollArea):
                 self.viewport().update()
         else:
             c, op = self.hit(pos)
+            self.viewport().setToolTip(
+                masks.MODES[c["part"]["mask"]["mode"]] +
+                "　／　ダブルクリックで編集　／　帯を選んでドッキング解除　／　Delete でマスクのみ削除"
+                if c and "owner" in c else
+                "Alt＋クリックでキー追加　◆をドラッグで調整　右クリックで削除　Shift＋ドラッグで範囲選択")
             self.viewport().setCursor(
                 Qt.CursorShape.CrossCursor
                 if self.razor or self.ranging or event.modifiers() & Qt.KeyboardModifier.ShiftModifier
@@ -581,7 +661,10 @@ class Timeline(QAbstractScrollArea):
             target = self.frame_at(pos.x())
             if op == "move":
                 target = max(0, c["at"] + target - n)
-            self.operation.emit(c["id"], op, target, self.track_at(pos.y()) or "")
+            if "owner" in c:
+                self.maskOperation.emit(c["owner"]["id"], c["id"], op, target)
+            else:
+                self.operation.emit(c["id"], op, target, self.track_at(pos.y()) or "")
         self.ghost = self.drag = None
         self.viewport().update()
 

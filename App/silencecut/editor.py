@@ -5,7 +5,7 @@ import tempfile
 from copy import deepcopy
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -37,8 +37,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import __version__, captions, fonts, geometry, keyframes, media, preview, render, storage
+from . import __version__, clip_masks, captions, fonts, geometry, keyframes, media, preview, render, storage
 from . import model as m
+from . import masks
 from .dialogs import (
     USER,
     Compare,
@@ -53,7 +54,7 @@ from .dialogs import (
 from .font_preferences import FontLibrary, FontPreferences, new_style
 from .interchange import LIMITS, write_otio
 from .key_panel import KeyPanel
-from .mask_editor import MaskEditor
+from .mask_editor import MaskEditor, dock_dialog
 from .material_notice import MaterialNotice, installed_root
 from .playback import LiveMonitor
 from .subtitle_editor import SubtitleEditor, SubtitlePanel
@@ -191,6 +192,9 @@ class Editor(QMainWindow):
         self.timeline.adjust.connect(self.adjust)
         self.timeline.keyEdit.connect(self.key_action)
         self.timeline.caption.connect(self.subtitle)
+        self.timeline.maskPicked.connect(self.pick_mask)
+        self.timeline.maskOpen.connect(self.open_mask)
+        self.timeline.maskOperation.connect(self.change_mask)
         self.timeline.rangeChanged.connect(self.show_range)
         self.timeline.dropped.connect(self.place)
         self.timeline.operation.connect(self.operation)
@@ -230,7 +234,11 @@ class Editor(QMainWindow):
             "伸縮・切り抜き", self.adjust, "", "位置・XY 倍率・切り抜き範囲を編集（Ctrl+T）"
         )
         self.mask_button = button("マスク", lambda: self.adjust(mask=True), "",
-                                  "モザイク・ぼかし・切り抜きと範囲のキーフレーム（Ctrl+Shift+M）")
+                                  "動画・画像・字幕のモザイク、ぼかし、切り抜きとキーフレーム（Ctrl+Shift+M）")
+        self.detach_button = button("ドッキング解除", self.detach_mask, "", "このマスクの効果を止め、未接続マスクに保管")
+        self.pool_button = button("未接続マスク", self.attach_mask, "", "移動先を選んで再利用")
+        self.detach_button.hide()
+        self.pool_button.hide()
         self.title_button = button("字幕  T", self.subtitle, "", "再生ヘッドに字幕を追加・編集（T）")
         tools = box(
             self.seqmenu,
@@ -241,6 +249,8 @@ class Editor(QMainWindow):
             self.title_button,
             self.transform_button,
             self.mask_button,
+            self.detach_button,
+            self.pool_button,
             button("分割", lambda: self.do("split"), "flat", "Ctrl+K"),
             button("削除", lambda: self.do("delete"), "flat", "Delete"),
             button("詰めて削除", lambda: self.do("ripple"), "flat", "Shift+Delete"),
@@ -255,6 +265,9 @@ class Editor(QMainWindow):
             space=3,
         )
         self.range_text = label("", "tag")
+        self.range_mask = button("範囲にマスク", lambda: self.adjust(mask=True), "", "選択した区間だけ加工")
+        self.range_dock = button("範囲にドッキング", self.attach_mask)
+        self.range_dock.hide()
         self.keep_range = button(
             "選択範囲だけ残す",
             lambda: self.cut_range("keep"),
@@ -268,6 +281,8 @@ class Editor(QMainWindow):
             box(
                 self.range_text,
                 button("範囲に字幕", self.subtitle, "", "選択区間に字幕を追加"),
+                self.range_mask,
+                self.range_dock,
                 self.keep_range,
                 button("範囲を削除", lambda: self.cut_range("delete"), "", "空白を残す（Delete）"),
                 button(
@@ -296,8 +311,8 @@ class Editor(QMainWindow):
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.title = label("名称未設定")
         self.title.setMaximumWidth(255)
-        self.undo = button("↶  元に戻す", lambda: self.history_step(False), "flat", "Ctrl+Z")
-        self.redo = button("↷", lambda: self.history_step(True), "flat", "Ctrl+Shift+Z")
+        self.undo = button("元に戻す", lambda: self.history_step(False), "flat", "Ctrl+Z")
+        self.redo = button("やり直し", lambda: self.history_step(True), "flat", "Ctrl+Shift+Z")
         self.export_button = button("書き出し…", self.export, "primary", "Ctrl+M")
         self.demo = button("体験用を開く", self.demo_project, "flat")
         self.logo = label()
@@ -307,11 +322,14 @@ class Editor(QMainWindow):
         self.setWindowIcon(logo)
         self.logo.setPixmap(logo.pixmap(32, 32))
         self.logo.setToolTip("SilenceCut")
+        self.reorganize = button("字幕再編", lambda: self.caption_tool("actions"), "flat",
+                                 "辞書の文字色・サイズ増減・伏字を確認してまとめて反映")
         nav = box(
             self.logo,
             button("素材フォルダ", self.choose_root, "flat"),
             label("編集", "active"),
             button("自動字幕", self.auto_captions, "flat", "会話トラックから日本語字幕を生成"),
+            self.reorganize,
             button("書き出し", self.export, "flat"),
             1,
             self.title,
@@ -424,7 +442,41 @@ class Editor(QMainWindow):
         tabs.tabBar().setStyleSheet("QTabBar::tab { padding: 6px 4px; } QTabBar::tab:selected { border-bottom: 2px solid #59aaff; }")
         tabs.currentChanged.connect(self.key_tab_changed)
         tabs.setMinimumWidth(263)
-        return tabs
+        self.opacity_label = label("不透明度", "tag")
+        self.opacity = spin(100, 0, 100, 1, 0, " %")
+        self.opacity.setFixedWidth(74)
+        self.opacity_slider = QSlider(HORIZONTAL)
+        self.opacity_slider.setRange(0, 100)
+        self.opacity_slider.setTracking(False)
+        self.opacity_slider.sliderMoved.connect(self.opacity_preview)
+        self.opacity_slider.sliderReleased.connect(self.opacity_release)
+        self.opacity_slider.valueChanged.connect(self.opacity_set)
+        self.opacity.valueChanged.connect(self.opacity_set)
+        self.opacity_bar = panel(box(self.opacity_label, (self.opacity_slider, 1), self.opacity),
+                                 margin=5, space=3)
+        return panel(self.opacity_bar, (tabs, 1), margin=0, space=2)
+
+    def opacity_preview(self, value):
+        if self.sync or self.busy or not self.selected:
+            return
+        with QSignalBlocker(self.opacity):
+            self.opacity.setValue(value)
+        # 選択中のクリップだけ複製し、ドラッグ中は取り消し履歴を増やさない。
+        self.pause()
+        c = m.clip(self.s, self.selected[-1])
+        seq = dict(self.s, clips=[deepcopy(x) if x is c else x for x in self.s["clips"]])
+        temp = dict(self.p, sequences=[seq], active=0)
+        m.set_opacity(temp, c["id"], value, self.timeline.mask_key[1] if self.timeline.mask_key else None)
+        self.program.load(self.root, self.p["assets"], seq, self.preview_spec(), self.head)
+
+    def opacity_release(self):
+        if self.opacity_slider.sliderPosition() == self.opacity_slider.value():
+            self.schedule_frame()
+
+    def opacity_set(self, value):
+        if not self.sync and not self.busy and self.selected:
+            part = self.timeline.mask_key[1] if self.timeline.mask_key else None
+            self.change(lambda p: m.set_opacity(p, self.selected[-1], value, part))
 
     def make_menus(self):
         def menu(title, entries):
@@ -463,7 +515,7 @@ class Editor(QMainWindow):
                 ("T3 に追加・編集…", "", lambda: self.subtitle("T3")),
                 ("選択字幕を文字位置で分割…", "", lambda: self.caption_tool("split")),
                 ("選択字幕と次の字幕を結合…", "", lambda: self.caption_tool("merge")),
-                ("辞書・一括修正…", "", lambda: self.caption_tool("dictionary")),
+                ("字幕再編…", "", lambda: self.caption_tool("actions")),
                 ("字幕ファイルを書き出す…", "", lambda: self.caption_tool("export")),
                 ("字幕フォントの環境設定…", "", self.preferences),
             ],
@@ -477,6 +529,8 @@ class Editor(QMainWindow):
                 ("字幕を追加・編集…", "T", self.subtitle),
                 ("伸縮・切り抜き…", "Ctrl+T", self.adjust),
                 ("マスク…", "Ctrl+Shift+M", lambda: self.adjust(mask=True)),
+                ("マスクのドッキング解除", "", self.detach_mask),
+                ("未接続マスクをドッキング…", "", self.attach_mask),
                 ("キーフレーム", "Shift+K", self.open_keys),
                 ("分割", "Ctrl+K", lambda: self.do("split")),
                 ("削除", "Delete", lambda: self.do("delete")),
@@ -520,6 +574,10 @@ class Editor(QMainWindow):
             "2. タイムラインに動画・画像をドラッグ。V5 が最前面。音声は A レーンへ。クリップ端をドラッグして長さを調整します。\n\n"
             "映像をダブルクリックして伸縮・切り抜き。四隅で拡大縮小、辺で横幅や高さを変更。切り抜きでは残す範囲を囲みます。\n\n"
             "動画・画像を選んで「マスク」で範囲を囲むと、モザイク・ぼかし・切り抜きができます。◇ で最初のキーを追加し、別の時刻で枠を動かすと位置と大きさが変化します。\n\n"
+            "動画・画像・字幕のマスクはクリップ内の水色の帯で操作します。帯の両端で長さを調整、ダブルクリックで編集、帯を選んで Delete でマスクのみ削除します。\n\n"
+            "「ドッキング解除」で効果を止めて作品に保管します。移動先を選んで「未接続マスク」から付け替えられます。\n\n"
+            "外部の dictionary.tsv を保存して閉じ、「字幕再編」で文字色・サイズ増減・伏字を確認して適用します。音声や編集用の原文は変わりません。\n\n"
+            "動画・画像・字幕を選ぶと右上で不透明度を変更できます。水色の帯を選ぶとマスクだけを調整できます。\n\n"
             "Shift+K でキーフレーム。◇で現在の値を記録し、別の時刻で倍率・位置・音量を変更。Alt＋クリックでも追加できます。\n\n"
             "T で字幕を追加。文字を選ぶと選択部分の文字色とサイズを変更できます。編集 → 環境設定で既定のフォントを選択できます。追加した書体は使用した作品の fonts/ に保存し、assets.yml に記録します。\n\n"
             "時間の範囲指定は R または Shift＋ドラッグ。上のボタンで、選んだ区間だけを残すか削除します。Esc で解除。\n\n"
@@ -578,6 +636,8 @@ class Editor(QMainWindow):
         self.tool_pages.setCurrentIndex(1 if span else 0)
         if span:
             c, lo, hi = span
+            self.range_mask.setVisible(c["track"].startswith(("T", "V")))
+            self.range_dock.setVisible(bool(self.p.get("undocked_masks")) and c["track"].startswith(("T","V")))
             edge = lo if self.timeline.drag and lo < self.timeline.drag[3] else hi - 1
             if self.head != edge or self.program.playing():
                 self.seek(edge)
@@ -612,7 +672,7 @@ class Editor(QMainWindow):
         self.export_button.setEnabled(bool(seq["clips"]))
         self.title_button.setEnabled(bool(seq["clips"]))
         self.transform_button.setEnabled(any(c["track"].startswith("V") for c in seq["clips"]))
-        self.mask_button.setEnabled(self.transform_button.isEnabled())
+        self.mask_button.setEnabled(self.transform_button.isEnabled() or any("caption" in c for c in seq["clips"]))
         self.demo.setVisible(not self.p["assets"])
         self.timeline.bind(seq, self.p["assets"], self.waves, self.selected, self.head)
         if fit and seq["clips"]:
@@ -622,7 +682,13 @@ class Editor(QMainWindow):
         if rebuild:
             self.fill_bin()
         self.sync = False
-        self.pick(self.selected, False)
+        key = self.timeline.mask_key
+        if key and self.selected == [key[0]] and not any(
+            part["id"] == key[1] for part in clip_masks.parts(m.clip(self.s, key[0]))
+        ):
+            # マスクの取り消し直後に Delete で本体が削除されることを防ぐ。
+            self.selected = []
+        self.pick(self.selected, False, key if key and self.selected == [key[0]] else None)
         self.schedule_frame()
         self.load_wave()
 
@@ -671,7 +737,8 @@ class Editor(QMainWindow):
             self.head = 0
             self.change(create)
 
-    def pick(self, ids, focus=True):
+    def pick(self, ids, focus=True, mask_key=None):
+        self.timeline.mask_key = None
         self.selected = ids[:]
         self.timeline.selected = self.selected
         self.timeline.viewport().update()
@@ -683,11 +750,27 @@ class Editor(QMainWindow):
         c = m.clip(self.s, ids[-1]) if ids else None
         audio = self.audio_clip()
         title = bool(c and c["track"] in captions.LANES)
+        if c and mask_key and any(part["id"] == mask_key[1] for part in clip_masks.parts(c)):
+            self.timeline.mask_key = mask_key
+        self.detach_button.setVisible(bool(self.timeline.mask_key))
+        count = len(self.p.get("undocked_masks", ()))
+        self.pool_button.setText(f"未接続マスク  {count}")
+        self.pool_button.setVisible(bool(count))
+        visible = bool(c and c["track"].startswith(("V","T")) and len(ids) == 1)
+        self.opacity_bar.setVisible(visible)
+        if visible:
+            item = clip_masks.find(c, mask_key[1])["mask"] if self.timeline.mask_key else c
+            who = "マスク" if self.timeline.mask_key else "字幕" if title else (
+                "画像" if self.p["assets"][c["asset"]].get("still") else "動画")
+            self.opacity_label.setText(who + " 不透明度")
+            self.opacity_bar.setEnabled(not self.s["tracks"][c["track"]]["lock"])
+            self.opacity_slider.setValue(item.get("opacity", 100))
+            self.opacity.setValue(item.get("opacity", 100))
         self.keys.bind(c)
         self.subtitle_panel.bind(self.s, c if title else None)
         if title:
             self.tabs.setCurrentWidget(self.subtitle_panel)
-            self.selected_name.setText(c["track"] + "    " + c["caption"]["text"].replace("\n", " ")[:30])
+            self.selected_name.setText(c["track"] + "    " + captions.display(c)["text"].replace("\n", " ")[:30])
         else:
             self.selected_name.setText(
                 (c["track"] + "    " + fit_text(self.p["assets"][c["asset"]]["file"], 30))
@@ -702,6 +785,14 @@ class Editor(QMainWindow):
             w.setEnabled(c is not None)
             w.setValue(val)
         self.clip_db.setEnabled(audio is not None)
+        if self.timeline.mask_key:
+            self.atbox.setEnabled(False)
+            self.inbox.setEnabled(False)
+            self.outbox.setEnabled(False)
+            audio = None
+            self.clip_db.setEnabled(False)
+            part = clip_masks.find(c, mask_key[1])
+            self.selected_name.setText(c["track"] + "　" + masks.MODES[part["mask"]["mode"]] + "　ドッキング中")
         if c and (title or self.p["assets"][c["asset"]].get("still")):
             self.inbox.setEnabled(False)
         self.clip_db.setValue(audio["db"] if audio else 0.0)
@@ -948,7 +1039,7 @@ class Editor(QMainWindow):
         n = min(self.head, m.length(self.s) - 1)
         for c in reversed(captions.visible(self.s, spec)):
             if c["at"] <= n < m.end(c):
-                img, l, t = captions.paint(c["caption"], spec["width"], spec["height"])
+                img, l, t = captions.paint(captions.display(c), spec["width"], spec["height"])
                 if l <= x * spec["width"] < l + img.width() and t <= y * spec["height"] < t + img.height():
                     return self.subtitle(c["id"], n)
         for c in sorted(self.s["clips"], key=lambda c: c["track"], reverse=True):
@@ -966,13 +1057,111 @@ class Editor(QMainWindow):
                 return self.adjust(c["id"], n)
         self.note("編集する動画・画像の上をダブルクリックしてください。")
 
+    def pick_mask(self, ident, part):
+        self.pick([ident], True, (ident, part))
+        self.note("マスク単体　帯の両端で長さを調整　／　帯をダブルクリックで編集　／　Delete でマスクのみ削除")
+
+    def detach_mask(self):
+        if self.busy:
+            return
+        key = self.timeline.mask_key
+        if not key:
+            return self.note("クリップ内の水色の帯を選択してから「ドッキング解除」を押してください。")
+        old = self.p
+        self.change(lambda p: m.undock_mask(p, *key))
+        if old is not self.p:
+            self.pick([])
+            self.note("ドッキングを解除しました。効果は停止中です。移動先を選び「未接続マスク」から再利用できます。")
+
+    def attach_mask(self):
+        if not self.busy:
+            self.pause()
+            dock_dialog(self)
+
+    def change_mask(self, ident, part, op, pos, **kw):
+        result = []
+        def run(p):
+            result.append(m.edit_mask(p, ident, part, op, pos, **kw))
+        self.change(run)
+        if not result:
+            return
+        if result[0]:
+            self.pick_mask(ident, result[0])
+            tr = m.clip(self.s, ident)["track"]
+            bar = self.timeline.verticalScrollBar()
+            y = self.timeline.ytop(self.timeline.names.index(tr))
+            if y < 32 or y + self.timeline.row > self.timeline.viewport().height():
+                bar.setValue(bar.value() + y - 32)
+        else:
+            self.pick([])
+            self.note("マスクのみ削除しました。Ctrl＋Z で元に戻せます。")
+
+    def open_mask(self, ident, part=None, n=None):
+        if self.busy or not self.root:
+            return
+        self.pause()
+        self.source.player.pause()
+        try:
+            c = m.clip(self.s, ident)
+            m.unlocked(self.s, c["track"])
+            span = self.timeline.span
+            n = self.head if n is None else n
+            if not c["at"] <= n < m.end(c):
+                n = c["at"]
+            if part:
+                entry = clip_masks.find(c, part)
+                lo, hi = entry["at"], clip_masks.end(entry)
+            elif span and span[0]["id"] == ident:
+                lo, hi = span[1]-c["at"], span[2]-c["at"]
+                if any(a["at"] < hi and lo < clip_masks.end(a) for a in clip_masks.parts(c)):
+                    return self.note("既存のマスクと重なります。クリップ内の帯をダブルクリックで編集できます。")
+            else:
+                lo, hi, part = clip_masks.slot(c, n-c["at"])
+            mask = clip_masks.find(c, part)["mask"] if part else None
+            start = c["at"] + lo
+            n = max(start, min(n, c["at"] + hi - 1))
+            spec = render.small((self.p["export"] or render.presets())[self.checked[0] if self.checked else 0], 1280)
+            title = c["track"] in captions.LANES
+            clip = dict(c, at=start, length=hi-lo)
+            clip.pop("masks", None)
+            clip["visual"] = dict(c.get("visual") or geometry.defaults())
+            if title:
+                if spec["height"] > spec["width"]:
+                    clip["caption"] = c.get("portrait", c["caption"])
+            else:
+                if c["asset"] in self.missing:
+                    raise ValueError("原本を再リンクしてください。")
+                if not self.p["assets"][c["asset"]].get("still"):
+                    clip["in"] += lo
+                if c.get("keyframes"):
+                    clip["keyframes"] = [dict(point, frame=point["frame"]-lo) for point in c["keyframes"]]
+            if mask:
+                clip["visual"]["mask"] = mask
+            back, source = run_job(self, "字幕を準備中" if title else "映像を準備中",
+                lambda j: preview.capture(self.root, self.p["assets"], self.s, spec, clip, n, j))
+            lane = self.s["tracks"][c["track"]]
+            warning = "選択した字幕だけを加工します。" if title else "選択した映像だけを加工します。"
+            warning += "上のレーンは一時的に隠しています。"
+            if lane["off"] or (title and not spec.get("burn", True)):
+                warning = "このクリップは非表示です。ここでは表示して編集します。"
+            dialog = MaskEditor(self, clip, spec, n, back, source, warning)
+            try:
+                if dialog.exec():
+                    self.selection_mode()
+                    self.change_mask(ident, part, "put", start, stop=c["at"]+hi, mask=dialog.mask)
+                    self.seek(start + dialog.frame)
+            finally:
+                dialog.deleteLater()
+        except Exception as exc:
+            error(self, exc)
+
     def adjust(self, ident=None, n=None, *, mask=False):
         if self.busy or not self.root:
             return
         if not ident:
             if self.selected:
                 selected = m.clip(self.s, self.selected[-1])
-                ident = next(
+                ident = selected["id"] if mask and selected["track"] in captions.LANES else next(
                     (c["id"] for c in m.group(self.s, selected) if c["track"].startswith("V")), None
                 )
             elif mask:
@@ -981,10 +1170,15 @@ class Editor(QMainWindow):
                           and not self.s["tracks"][c["track"]]["off"] and c["at"] <= n < m.end(c)]
                 if layers:
                     ident = max(layers, key=lambda c: int(c["track"][1:]))["id"]
+                else:
+                    return self.note("マスクを重ねる字幕・動画・画像を選択してください。")
             else:
                 return self.adjust_at(0.5, 0.5)
         if not ident:
             return self.note("タイムラインから動画・画像を選択してください。")
+        if mask:
+            key = self.timeline.mask_key
+            return self.open_mask(ident, key[1] if key and key[0] == ident else None, n)
         self.pause()
         self.source.player.pause()
         try:
@@ -1018,16 +1212,6 @@ class Editor(QMainWindow):
                 for item in self.s["clips"]
             ):
                 warning = "編集画面では上のトラックを一時的に隠しています。"
-            if mask:
-                dialog = MaskEditor(self, c, spec, n, back, source, warning)
-                try:
-                    if dialog.exec():
-                        self.change(lambda p: m.set_mask(p, ident, dialog.mask), select=True)
-                        self.seek(c["at"] + dialog.frame)
-                        self.note("マスクを更新しました。Space で再生　／　Ctrl+Z で元に戻す")
-                finally:
-                    dialog.deleteLater()
-                return
             animated = bool(c.get("keyframes") or self.tabs.currentWidget() is self.key_area)
             current = dict(c, visual=keyframes.visual(c, n))
             dlg = Transform(self, a, spec, current, m.timecode(n, self.s), back, source, warning)
@@ -1041,7 +1225,9 @@ class Editor(QMainWindow):
                             m.set_visual(m.active(p), p["assets"], ident, base)
                             return m.edit_key(p, ident, n-c["at"], {k: dlg.visual[k] for k in keyframes.VIDEO})
                         visual = dict(dlg.visual)
-                        if "mask" in visual:
+                        if "mask" in visual and "masks" in c:
+                            visual.pop("mask")
+                        elif "mask" in visual:
                             visual["mask"] = c["visual"]["mask"]
                         return m.set_visual(m.active(p), p["assets"], ident, visual)
 
@@ -1066,6 +1252,10 @@ class Editor(QMainWindow):
         self.operation(c["id"], op, target, "")
 
     def do(self, op):
+        if self.timeline.mask_key:
+            if op in ("split", "delete", "ripple"):
+                return self.change_mask(*self.timeline.mask_key, op, self.head)
+            return self.note("マスクを編集するには帯をダブルクリックしてください。")
         if self.timeline.span and op in ("delete", "ripple"):
             return self.cut_range(op)
         if self.selected:

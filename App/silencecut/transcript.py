@@ -382,6 +382,8 @@ def plan_cut(p, chosen):
         m.unlocked(s, k)
         meta = x.get("speech")
         hit = x["at"] < hi
+        if hit and x.get("masks"):
+            raise ValueError("マスクを設定した字幕と重なっています。" + MANUAL)
         if (
             meta
             and (hit or selected_refs.intersection(meta["refs"]))

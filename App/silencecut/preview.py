@@ -155,13 +155,14 @@ def read_still(path):
     return image
 
 
-def overlay(painter, image, asset, spec, visual, *, masked=False):
+def overlay(painter, image, asset, spec, visual, *, masked=False, opacity=100):
     region = geometry.raster(asset, spec, visual)
     if region:
         src, dest = region
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         if not masked:
             image = masks.apply(image, visual.get("mask"))
+        painter.setOpacity(opacity/100)
         painter.drawImage(QRect(*dest), image, QRect(*src))
 
 
@@ -328,9 +329,9 @@ class DecoderPool:
         base = self.background(session, n)
         for key, index in plan.titles.items():
             if title := index.at(n):
-                if plan.layers.get(key, (None,))[0] != title["id"]:
-                    plan.layers[key] = title["id"], captions.paint(title["caption"], *plan.style[:2])
-                base = captions.composite(base, plan.layers[key][1])
+                if key not in plan.layers or plan.layers[key].clip is not title:
+                    plan.layers[key] = captions.Layer(title, *plan.style[:2])
+                base = captions.composite(base, plan.layers[key].at(n))
         return base
 
     def background(self, session, n):
@@ -347,7 +348,7 @@ class DecoderPool:
         for c in layers:
             session.check()
             a = plan.assets[c["asset"]]
-            raw = bool(c.get("visual") or c.get("keyframes") or a.get("still"))
+            raw = bool(c.get("visual") or c.get("keyframes") or a.get("still") or c.get("opacity",100) < 100)
             img = self.layer(session, n, c, raw)
             if not raw:
                 canvas = QImage(img)
@@ -356,7 +357,7 @@ class DecoderPool:
                 canvas = QImage(*dims, QImage.Format.Format_RGB32)
                 canvas.fill(Qt.GlobalColor.black)
             with QPainter(canvas) as painter:
-                overlay(painter, img, a, plan.spec, keyframes.visual(c, n))
+                overlay(painter, img, a, plan.spec, keyframes.visual(c, n), opacity=c.get("opacity", 100))
         return canvas
 
     def layer(self, session, n, c, raw=True):
@@ -413,7 +414,12 @@ class DecoderPool:
 
 
 def backdrop(root, assets, sequence, spec, clip):
-    below = [c for c in sequence["clips"] if c["track"].startswith("V") and c["track"] < clip["track"]]
+    if clip["track"] in captions.LANES:
+        below = [c for c in sequence["clips"] if c["track"].startswith("V")
+                 or c["track"] in captions.LANES and c["track"] < clip["track"]]
+        spec = dict(spec, burn=True)
+    else:
+        below = [c for c in sequence["clips"] if c["track"].startswith("V") and c["track"] < clip["track"]]
     return Plan(root, assets, dict(sequence, clips=below), spec)
 
 
@@ -426,6 +432,8 @@ def capture(root, assets, sequence, spec, clip, n, job):
         job.check()
         back = pool.picture(session, n)
         job.check()
+        if clip["track"] in captions.LANES:
+            return back, captions.paint(captions.display(clip), spec["width"], spec["height"])
         return back, pool.layer(session, n, clip)
     finally:
         pool.close()

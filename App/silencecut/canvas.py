@@ -52,6 +52,7 @@ class Canvas(QWidget):
         self.w, self.h = spec["width"], spec["height"]
         self.cropping = False
         self.masking = False
+        self.opacity = 100
         self.mask_template = masks.defaults()
         self.mask_image = None
         self.lock = True
@@ -139,6 +140,7 @@ class Canvas(QWidget):
                 p.drawImage(frame, self.back)
                 p.save()
                 p.setClipRect(frame)
+                p.setOpacity(self.opacity/100)
                 p.drawImage(rect, self.source, src)
                 p.restore()
                 color = QColor("#66beff")

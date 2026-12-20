@@ -11,7 +11,7 @@ LIMITS = (
     "キーフレーム（独自メタデータに記録）",
     "表示・ミュート・ソロ・ロック",
     "映像と音声のリンク、複数音声の選択と開始差",
-    "位置・XY 倍率・切り抜き・マスク・静止画の透過合成・余白・色変換・出力形式",
+    "位置・XY 倍率・切り抜き・マスク・不透明度・静止画の透過合成・余白・色変換・出力形式",
     "無音候補・取り消し履歴・非選択シーケンス",
 )
 
@@ -57,6 +57,9 @@ def write_otio(root, assets, s, target):
             item.metadata["SilenceCut"] = {"sha256": a["sha256"], "audio": c["audio"], "link": c["link"]}
             if "visual" in c:
                 item.metadata["SilenceCut"]["visual"] = c["visual"]
+            for key in ("opacity", "masks"):
+                if key in c:
+                    item.metadata["SilenceCut"][key] = c[key]
             if "keyframes" in c:
                 item.metadata["SilenceCut"]["keyframes"] = c["keyframes"]
             track.append(item)

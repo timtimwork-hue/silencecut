@@ -22,7 +22,7 @@ from PySide6.QtGui import (
     QTextOption,
 )
 
-from . import fonts
+from . import caption_actions, clip_masks, fonts, masks
 
 OUTLINE_COLOR = "#0a0b0e"
 OPTIONAL = {"size_ranges", "color_ranges", "outline_color"}
@@ -86,8 +86,14 @@ def visible(s, spec=None):
     for c in s["clips"]:
         lane = c["track"]
         if lane in LANES and not s["tracks"][lane]["off"]:
-            items.append(dict(c, caption=c["portrait"]) if portrait and "portrait" in c else c)
+            if portrait and "portrait" in c:
+                c = dict(c, caption=c["portrait"])
+            items.append(c)
     return sorted(items, key=lambda c: (c["at"], c["track"]))
+
+
+def display(clip):
+    return caption_actions.effective(clip["caption"], clip.get("actions"))
 
 
 def next_style(v):
@@ -289,6 +295,38 @@ def paint(v, w, h):
     return image, x, y
 
 
+def masked_image(image, mask, w, h):
+    if not mask:
+        return image
+    # 強さはフォントサイズと同じく短辺1080pxを基準にする。
+    strength = max(2, round(mask["strength"] * min(w, h) / 1080))
+    return masks.apply(image, dict(mask, strength=strength), alpha=True)
+
+
+class Layer:
+    """字幕の組版は1回。選択中のマスクが動いたときだけ透過画像を作り直す。"""
+
+    def __init__(self, clip, w, h):
+        self.clip, self.width, self.height = clip, w, h
+        self.source = paint(display(clip), w, h)
+        self.opacity = clip.get("opacity", 100)
+        self.plain = masks.faded(self.source[0], self.opacity), *self.source[1:]
+        self.last = self.result = None
+
+    def at(self, n):
+        frame = n - self.clip["at"]
+        part = clip_masks.active(self.clip, frame)
+        if part is None:
+            return self.plain
+        image, x, y = self.source
+        mask = masks.at(part["mask"], frame - part["at"])
+        stamp = part["id"], masks.pixels(mask, image.width(), image.height())
+        if stamp != self.last:
+            self.result = masks.faded(masked_image(image, mask, self.width, self.height), self.opacity), x, y
+            self.last = stamp
+        return self.result
+
+
 def composite(background, layer):
     image, x, y = layer
     result = QImage(background)
@@ -305,20 +343,41 @@ def stream(clips, spec, fps, total, directory, job):
     clear.fill(Qt.GlobalColor.transparent)
     if not clear.save(str(directory / "blank.png")):
         raise OSError("字幕用の一時ファイルを保存できません。")
-    starts, active = {}, {}
+    starts, active, layers = {}, {}, {}
     for c in clips:
         starts.setdefault(c["at"], []).append(c)
         events[c["at"]] = events[c["at"] + c["length"]] = "blank.png"
+        for part in c.get("masks", ()):
+            t = c["at"] + part["at"]
+            events[t] = events[t + part["length"]] = "blank.png"
+            keys = part["mask"]["keys"]
+            for left, right in zip(keys, keys[1:]):
+                if left["rect"] == right["rect"]:
+                    continue
+                for f in range(max(0, left["frame"]), min(part["length"], right["frame"] + 1)):
+                    events[t + f] = "blank.png"
+    previous = None
     for i, n in enumerate(sorted(events)):
         job.check()
         active = {k: v for k, v in active.items() if v["at"] + v["length"] > n}
         active.update((c["track"], c) for c in starts.get(n, []))
+        layers = {k: v for k, v in layers.items() if k in active and active[k] is v.clip}
         if not active:
+            previous = None
             continue
+        for lane in active:
+            if lane not in layers:
+                layers[lane] = Layer(active[lane], w, h)
+        current = [layers[lane].at(n) for lane in sorted(active)]
+        stamp = tuple((img.cacheKey(), x, y) for img, x, y in current)
+        if previous == stamp:
+            del events[n]
+            continue
+        previous = stamp
         name = f"title{i:06d}.png"
         image = clear
-        for lane in sorted(active):
-            image = composite(image, paint(active[lane]["caption"], w, h))
+        for layer in current:
+            image = composite(image, layer)
         if not image.save(str(directory / name), "PNG", 85):
             raise OSError("字幕用の一時ファイルを保存できません。")
         events[n] = name

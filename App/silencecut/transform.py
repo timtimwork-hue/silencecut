@@ -25,6 +25,7 @@ class Transform(QDialog):
         self.syncing = False
         visual = clip.get("visual") or geo.defaults()
         self.canvas = Canvas(asset, spec, visual, back, masks.apply(source, visual.get("mask")))
+        self.canvas.opacity = clip.get("opacity", 100)
         self.canvas.changed.connect(self.refresh)
         self.canvas.committed.connect(self.remember)
         self.zoom = button("100 %", lambda: self.canvas.set_zoom(1), "flat", "表示倍率を戻す")
@@ -193,7 +194,8 @@ class Transform(QDialog):
         self.canvas.update()
         image = QImage(self.canvas.back)
         with QPainter(image) as painter:
-            overlay(painter, self.canvas.source, self.asset, self.spec, self.visual, masked=True)
+            overlay(painter, self.canvas.source, self.asset, self.spec, self.visual, masked=True,
+                    opacity=self.canvas.opacity)
         self.result.put(image)
 
     def remember(self, previous):

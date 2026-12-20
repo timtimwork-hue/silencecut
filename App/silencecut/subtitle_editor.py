@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import captions, fonts
+from . import caption_actions, clip_masks, captions, fonts
 from . import model as m
 from .caption_text import CaptionText
 from .widgets import box, button, error, label, panel, spin
@@ -42,6 +42,7 @@ class SubtitlePanel(QWidget):
         self.path.setMaximumHeight(46)
         self.path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.edit = button("選択した字幕を編集", self.edit_title, "primary")
+        self.mask = button("マスク", lambda: owner.adjust(mask=True), "", "選択した字幕だけにマスクを適用・編集")
         self.setLayout(
             box(
                 box(label("字幕一覧", "title"), 1, self.count),
@@ -49,7 +50,9 @@ class SubtitlePanel(QWidget):
                 box(label("使用フォント", "hint"), 1, label("assets.yml", "hint")),
                 self.face,
                 self.path,
-                self.edit,
+                box((self.edit, 1), self.mask),
+                button("字幕再編", lambda: owner.caption_tool("actions"), "",
+                       "保存済みの外部辞書を読み込み、適用前に確認します"),
                 box(button("自動字幕", owner.auto_captions), button("原文・カット", owner.transcript_view)),
                 vertical=True,
                 margin=8,
@@ -63,7 +66,7 @@ class SubtitlePanel(QWidget):
             self.list.clear()
             self.by_id = {}
             for clip in sorted((x for x in s["clips"] if x["track"] in captions.LANES), key=lambda x: x["at"]):
-                text = clip["caption"]["text"]
+                text = captions.display(clip)["text"]
                 timing = m.timecode(clip["at"], s) + "  –  " + m.timecode(m.end(clip), s)
                 item = QListWidgetItem(clip["track"] + "　" + timing + "\n" + text.replace("\n", "  "))
                 item.setToolTip(text)
@@ -73,6 +76,7 @@ class SubtitlePanel(QWidget):
             self.count.setText(f"{self.list.count()} 件")
         self.list.setCurrentRow(self.by_id.get(c["id"], -1) if c else -1)
         self.edit.setEnabled(bool(c))
+        self.mask.setEnabled(bool(c))
         if c:
             face = c["caption"]["font"]
             name = face["family"] + "   /   " + face["style"]
@@ -176,6 +180,8 @@ class SubtitleEditor(QDialog):
         self.bank = owner.font_bank
         self.sequence = owner.s
         self.ident = ident
+        self.original = m.clip(self.sequence, ident) if ident else None
+        self.head = getattr(owner, "head", at)
         self.lane = lane
         self.sync = True
         self.settings = deepcopy(settings)
@@ -496,11 +502,17 @@ class SubtitleEditor(QDialog):
         reason = ""
         try:
             b = self.stage.background
-            self.stage.layer = captions.paint(
-                dict(self.settings, text=text if text.strip() else "字幕を入力してください"),
-                b.width(),
-                b.height(),
-            )
+            current = dict(self.settings, text=text if text.strip() else "字幕を入力してください")
+            shown = dict(caption=current, at=at, length=stop-at)
+            if self.original and text.strip() and stop > at:
+                caption_actions.remap(shown, self.original, text)
+                shown["opacity"] = self.original.get("opacity", 100)
+                if self.original.get("masks"):
+                    shown["id"] = self.ident
+                    shown["track"] = self.original["track"]
+                    offset = 0 if stop-at == self.original["length"] else at-self.original["at"]
+                    clip_masks.retain(shown, self.original, offset)
+            self.stage.layer = captions.Layer(shown, b.width(), b.height()).at(max(at, min(stop-1, self.head)))
         except ValueError as exc:
             reason = str(exc)
             self.stage.layer = None
@@ -514,7 +526,10 @@ class SubtitleEditor(QDialog):
             for c in self.sequence["clips"]
         ):
             reason = "他の字幕と重なります。開始・終了位置を調整してください。"
-        self.status.setText(reason or "Enter で改行　／　Ctrl＋Enter で確定")
+        hint = "Enter で改行　／　Ctrl＋Enter で確定"
+        if self.original and self.original.get("actions"):
+            hint = "原文を編集中です。辞書の効果はプレビューに反映します。"
+        self.status.setText(reason or hint)
         ok = bool(text.strip()) and not reason
         self.apply_button.setEnabled(ok)
         self.next_button.setEnabled(ok and stop < m.length(self.sequence))

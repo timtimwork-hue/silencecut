@@ -10,7 +10,7 @@ from fractions import Fraction
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 
-from . import captions, geometry, keyframes, external, masks
+from . import captions, clip_masks, geometry, keyframes, external, masks
 from .media import Job, filepath
 from .model import SR, audible, end, gain, length, rate, samples, sec
 
@@ -112,6 +112,8 @@ def video_spans(s, assets):
         if track.startswith("V") and not s["tracks"][track]["off"]:
             starts.setdefault(c["at"], []).append(c)
             edges.update((c["at"], end(c)))
+            for part in c.get("masks", ()):
+                edges.update((c["at"]+part["at"], c["at"]+clip_masks.end(part)))
     edges = sorted(edges)
     live = {}
     spans = []
@@ -121,10 +123,13 @@ def video_spans(s, assets):
             live[int(c["track"][1:])] = c
         visible = []
         for k in sorted(live, reverse=True):
-            item = live[k]
+            item = clip_masks.visual_clip(live[k], left)
+            if item.get("opacity") == 0:
+                continue
             visible.append(item)
             # 既存の無加工動画は余白も含めて不透明。他のレイヤーは背面も描く。
-            if not item.get("visual") and not item.get("keyframes") and not assets[item["asset"]].get("still"):
+            if (not item.get("visual") and not item.get("keyframes") and item.get("opacity", 100) == 100
+                    and not assets[item["asset"]].get("still")):
                 break
         layers = tuple(reversed(visible))
         if spans and spans[-1][0] == layers:
@@ -277,6 +282,8 @@ def graph(root, assets, s, spec=None, title_stream=None):
                         if mask["keys"]:
                             stream += "," + pad
                         stream = masks.filters(lines, stream, mask, f"mask{i}_{j}", lo - c["at"], count)
+                    if c.get("opacity", 100) < 100:
+                        stream += f',format=rgba,colorchannelmixer=aa={c["opacity"]/100:.2f}'
                     return stream
 
                 if c.get("keyframes"):
@@ -289,7 +296,7 @@ def graph(root, assets, s, spec=None, title_stream=None):
                     )
                     line = f"[base{label}][{label}]overlay={pos}:format={overlay_fmt}:shortest=1:alpha=straight"
                     continue
-                if not c.get("visual") and not a.get("still"):
+                if not c.get("visual") and not a.get("still") and c.get("opacity", 100) == 100:
                     line = f"{source(c, True)}{timing},{scale_filter(spec)},{pad}"
                     continue
                 region = geometry.raster(a, spec, c.get("visual") or geometry.defaults())

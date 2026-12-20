@@ -7,7 +7,7 @@ from tempfile import NamedTemporaryFile
 
 import yaml
 
-from . import fonts
+from . import clip_masks, fonts
 from .media import digest, filepath, files, ensure_input
 from .model import active, check
 
@@ -54,6 +54,7 @@ def atomic(path, raw):
 def save(folder, p, root, bank=None):
     folder = Path(folder).resolve()
     folder.mkdir(parents=True, exist_ok=True)
+    clip_masks.validate_pool(p)
     for s in p["sequences"]:
         check(s, p["assets"])
     paths = [p["assets"][k]["file"] for k in used(p)]
@@ -102,8 +103,9 @@ def save(folder, p, root, bank=None):
 
 def load(folder, notices=None):
     p = json.loads((Path(folder) / "project.json").read_text(encoding="utf-8"))
-    if p.get("version") not in (1, 2, 3, 4, 5, 6):
+    if p.get("version") not in (1, 2, 3, 4, 5, 6, 7):
         raise ValueError("対応していないプロジェクトの版です。")
+    clip_masks.validate_pool(p)
     if "private_transcript" in p:
         key = p.pop("private_transcript")
         if not isinstance(key, str) or len(key) != 64 or any(x not in "0123456789abcdef" for x in key):

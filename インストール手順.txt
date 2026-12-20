@@ -1,4 +1,4 @@
-﻿SilenceCut 0.9.0　Windows 11 x64
+﻿SilenceCut 0.9.1　Windows 11 x64
 インストール手順　手動操作用
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 

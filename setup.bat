@@ -2,7 +2,7 @@
 setlocal EnableExtensions DisableDelayedExpansion
 pushd "%~dp0" || exit /b 1
 chcp 65001 >nul
-echo SilenceCut 0.9.0 - local setup / no downloads
+echo SilenceCut 0.9.1 - local setup / no downloads
 if exist "App\Runtime\SilenceCut.manual" goto recheck
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command ^
  "$ErrorActionPreference='Stop'; trap { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }; $base=(Get-Location).Path; $name='python-3.13.17-embed-amd64.zip';" ^

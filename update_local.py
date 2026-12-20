@@ -11,9 +11,13 @@ import sys
 import tempfile
 
 SOURCE = Path(__file__).resolve().parent
-VERSIONS = ("0.8.1", "0.8.2", "0.9.0")
+VERSIONS = ("0.8.1", "0.8.2", "0.9.0", "0.9.1")
 NEW = VERSIONS[-1]
-OLD_INDEX = {VERSIONS[0]: None, VERSIONS[1]: "6f5ae7ac5a815d1377c9746e982fd22d3bf5dd376aac3778eea40153a3a0c37d"}
+OLD_INDEX = {
+    "0.8.1": None,
+    "0.8.2": "6f5ae7ac5a815d1377c9746e982fd22d3bf5dd376aac3778eea40153a3a0c37d",
+    "0.9.0": "d532db7fa0ffd96d01560a15ba68f00e84e2bb62adb25452c3622c3b94fee3c3",
+}
 MARKER = "App/Runtime/SilenceCut.manual"
 INDEX = "update_files.json"
 FIXED = {
@@ -63,7 +67,8 @@ def write(path, data):
 def smoke(root):
     cmd = (
         "import sys;sys.path.insert(0,sys.argv[1]);"
-        "from silencecut import __version__,masks,captions,caption_actions,clip_masks,term_store;"
+        "from silencecut import __version__,masks,captions,caption_actions,clip_masks,term_store,encoding;"
+        "assert 'auto' in encoding.MODES and 'cpu' in encoding.MODES;"
         "from silencecut.editor import Editor;from silencecut.speech_ui import reorganize;"
         "from PySide6.QtWidgets import QApplication;import av,numpy,yaml,opentimelineio;"
         "assert __version__==sys.argv[2] and 'color_ranges' in captions.OPTIONAL;"

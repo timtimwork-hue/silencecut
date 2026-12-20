@@ -5,6 +5,7 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from . import geometry as geo
+from . import masks
 
 CURSORS = {
     "nw": Qt.CursorShape.SizeFDiagCursor,
@@ -50,6 +51,9 @@ class Canvas(QWidget):
         self.sw, self.sh = geo.dimensions(asset)
         self.w, self.h = spec["width"], spec["height"]
         self.cropping = False
+        self.masking = False
+        self.mask_template = masks.defaults()
+        self.mask_image = None
         self.lock = True
         self.zoom = 1.0
         self.drag = None
@@ -86,10 +90,15 @@ class Canvas(QWidget):
         k = min((self.width() - 60) / w, (self.height() - 60) / h) * self.zoom
         return QRectF((self.width() - w * k) / 2, (self.height() - h * k) / 2, w * k, h * k)
 
+    def source_box(self, visual):
+        if self.masking:
+            return masks.pixels(visual.get("mask") or self.mask_template, self.sw, self.sh)
+        return geo.source_rect(self.asset, visual)
+
     def selection(self):
         frame = self.viewport()
         if self.cropping:
-            x, y, w, h = geo.source_rect(self.asset, self.visual)
+            x, y, w, h = self.source_box(self.visual)
             kx, ky = frame.width() / self.sw, frame.height() / self.sh
         else:
             x, y, w, h = geo.destination(self.asset, self.spec, self.visual)
@@ -101,8 +110,22 @@ class Canvas(QWidget):
             p.fillRect(self.rect(), QColor("#131416"))
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             frame, rect = self.viewport(), self.selection()
-            src = QRectF(*geo.source_rect(self.asset, self.visual))
-            if self.cropping:
+            src = QRectF(*self.source_box(self.visual))
+            ellipse = False
+            if self.masking:
+                mask = self.visual.get("mask")
+                p.fillRect(frame, QColor("#34373c"))
+                if not mask:
+                    p.drawImage(frame, self.source)
+                    return
+                ellipse = mask["shape"] == "ellipse"
+                if mask["mode"] == "cutout":
+                    p.setOpacity(0.25)
+                    p.drawImage(frame, self.source)
+                    p.setOpacity(1)
+                p.drawImage(frame, self.mask_image)
+                color = QColor("#5be3db")
+            elif self.cropping:
                 p.fillRect(frame, QColor("#34373c"))
                 p.drawImage(frame, self.source)
                 p.fillRect(frame, QColor(0, 0, 0, 152))
@@ -122,7 +145,11 @@ class Canvas(QWidget):
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
             p.setPen(QPen(QColor("#696d74"), 1))
             p.drawRect(frame)
-            if self.cropping:
+            if self.masking:
+                if ellipse:
+                    p.setPen(QPen(color, 1, Qt.PenStyle.DashLine))
+                    p.drawRect(rect)
+            elif self.cropping:
                 for frac in (1 / 3, 2 / 3):
                     x = rect.x() + rect.width() * frac
                     y = rect.y() + rect.height() * frac
@@ -135,10 +162,11 @@ class Canvas(QWidget):
                     p.drawLine(points(frame)["n"], points(frame)["s"])
                 if abs(rect.center().y() - frame.center().y()) < 0.1:
                     p.drawLine(points(frame)["e"], points(frame)["w"])
+            draw = p.drawEllipse if ellipse else p.drawRect
             p.setPen(QPen(QColor(0, 0, 0, 165), 3))
-            p.drawRect(rect)
+            draw(rect)
             p.setPen(QPen(color, 1.6))
-            p.drawRect(rect)
+            draw(rect)
             p.setBrush(QColor("#f6faff"))
             p.setPen(QPen(QColor("#142335"), 1.4))
             for name, pt in points(rect).items():
@@ -155,6 +183,8 @@ class Canvas(QWidget):
                     p.drawLine(mid - offset, mid + offset)
 
     def hit(self, pos):
+        if self.masking and not self.visual.get("mask"):
+            return "draw" if self.viewport().contains(pos) else ""
         rect = self.selection()
         if (pos - rect.center()).manhattanLength() < min(15, max(4, min(rect.width(), rect.height()) / 3)):
             return "move"
@@ -171,6 +201,8 @@ class Canvas(QWidget):
                 if abs(distance) < 5:
                     return name
         if self.cropping:
+            if self.masking and rect.contains(pos):
+                return "move"
             return "draw" if self.viewport().contains(pos) else ""
         return "move" if rect.contains(pos) else ""
 
@@ -211,13 +243,13 @@ class Canvas(QWidget):
         sw, sh = self.sw, self.sh
         kx, ky = sw / frame.width(), sh / frame.height()
         dx, dy = round((pos.x() - start.x()) * kx), round((pos.y() - start.y()) * ky)
-        l, t, w, h = geo.source_rect(self.asset, old)
+        l, t, w, h = self.source_box(old)
         r, b = l + w, t + h
         if op == "draw":
             if not dx or not dy:
                 return old
-            x = round((start.x() - frame.x()) * kx)
-            y = round((start.y() - frame.y()) * ky)
+            x = clamp(round((start.x() - frame.x()) * kx), 0, sw)
+            y = clamp(round((start.y() - frame.y()) * ky), 0, sh)
             l, r = sorted((x, clamp(x + dx, 0, sw)))
             t, b = sorted((y, clamp(y + dy, 0, sh)))
             if l == r or t == b:
@@ -234,8 +266,11 @@ class Canvas(QWidget):
                 r = clamp(r + dx, l + 1, sw)
             if "s" in op:
                 b = clamp(b + dy, t + 1, sh)
-        if (l, t, r - l, b - t) == geo.source_rect(self.asset, old):
+        if (not self.masking or old.get("mask")) and (l, t, r - l, b - t) == self.source_box(old):
             return old
+        if self.masking:
+            rect = [l / sw, t / sh, r / sw, b / sh]
+            return dict(old, mask=dict(old.get("mask") or self.mask_template, rect=rect))
         return geo.recrop(self.asset, self.spec, old, (l, t, r - l, b - t))
 
     def transform(self, old, op, delta, lock):

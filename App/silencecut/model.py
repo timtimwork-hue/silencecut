@@ -199,9 +199,14 @@ def set_caption(p, at, stop, settings, ident=None, lane=None, portrait=False):
     if prev and (portrait or "portrait" in prev):
         old = prev["caption"]
         other = old if portrait else prev["portrait"]
-        other = dict(other, text=settings["text"])
+        other = dict(other)
         if old["text"] != settings["text"]:
             other.pop("size_ranges", None)
+            remapped = captions.remap_colors(other, settings["text"])
+            other.pop("color_ranges", None)
+            if remapped:
+                other["color_ranges"] = remapped
+        other["text"] = settings["text"]
         c["portrait" if portrait else "caption"] = deepcopy(settings)
         c["caption" if portrait else "portrait"] = other
     tracks = dict(s["tracks"])
@@ -213,6 +218,8 @@ def set_caption(p, at, stop, settings, ident=None, lane=None, portrait=False):
     check(dict(s, tracks=tracks), p["assets"], clips)
     s.update(tracks=tracks, clips=clips)
     p["version"] = max(p["version"], 4 if lane != "T1" or "portrait" in c else 3 if captions.OPTIONAL.intersection(settings) else 2)
+    if "color_ranges" in settings:
+        p["version"] = max(6, p["version"])
     return c["id"]
 
 
@@ -225,6 +232,19 @@ def edit_key(p, ident, frame, changes=None, **options):
     keyframes.edit(c, frame, changes, **options)
     if c.get("keyframes"):
         p["version"] = max(5, p["version"])
+    return ident
+
+
+def set_mask(p, ident, mask):
+    s = active(p)
+    visual = dict(clip(s, ident).get("visual") or geometry.defaults())
+    if mask is None:
+        visual.pop("mask", None)
+    else:
+        visual["mask"] = mask
+    set_visual(s, p["assets"], ident, visual)
+    if mask is not None:
+        p["version"] = max(6, p["version"])
     return ident
 
 

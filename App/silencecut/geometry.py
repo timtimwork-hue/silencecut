@@ -21,7 +21,7 @@ def source_rect(a, visual):
 
 def validate(a, v):
     try:
-        if set(v) != set(defaults()) or not isinstance(v["crop"], list):
+        if set(v) - {"mask"} != set(defaults()) or not isinstance(v["crop"], list):
             raise ValueError
         if not all(
             type(n) in (int, float) and math.isfinite(n)
@@ -36,6 +36,10 @@ def validate(a, v):
             raise ValueError
     except (TypeError, KeyError, ValueError, OverflowError) as exc:
         raise ValueError("位置、倍率または切り抜き範囲が不正です。") from exc
+    if "mask" in v:
+        from .masks import validate as validate_mask
+
+        validate_mask(v["mask"])
 
 
 def base(a, spec):

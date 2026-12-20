@@ -7,6 +7,7 @@ from PySide6.QtGui import QImage, QPainter, QShortcut
 from PySide6.QtWidgets import QCheckBox, QDialog, QGridLayout, QStackedWidget, QWidget
 
 from . import geometry as geo
+from . import masks
 from .canvas import Canvas, clamp
 from .preview import overlay
 from .widgets import Screen, box, button, label, panel, spin
@@ -22,7 +23,8 @@ class Transform(QDialog):
         self.sw, self.sh = geo.dimensions(asset)
         self.history, self.future = [], []
         self.syncing = False
-        self.canvas = Canvas(asset, spec, clip.get("visual") or geo.defaults(), back, source)
+        visual = clip.get("visual") or geo.defaults()
+        self.canvas = Canvas(asset, spec, visual, back, masks.apply(source, visual.get("mask")))
         self.canvas.changed.connect(self.refresh)
         self.canvas.committed.connect(self.remember)
         self.zoom = button("100 %", lambda: self.canvas.set_zoom(1), "flat", "表示倍率を戻す")
@@ -191,7 +193,7 @@ class Transform(QDialog):
         self.canvas.update()
         image = QImage(self.canvas.back)
         with QPainter(image) as painter:
-            overlay(painter, self.canvas.source, self.asset, self.spec, self.visual)
+            overlay(painter, self.canvas.source, self.asset, self.spec, self.visual, masked=True)
         self.result.put(image)
 
     def remember(self, previous):
@@ -246,5 +248,8 @@ class Transform(QDialog):
         self.set_visual(geo.recrop(self.asset, self.spec, self.visual, (0, 0, self.sw, self.sh)))
 
     def reset(self):
-        self.set_visual(geo.defaults())
+        value = geo.defaults()
+        if "mask" in self.visual:
+            value["mask"] = self.visual["mask"]
+        self.set_visual(value)
         self.canvas.show_all()

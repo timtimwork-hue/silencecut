@@ -53,6 +53,7 @@ from .dialogs import (
 from .font_preferences import FontLibrary, FontPreferences, new_style
 from .interchange import LIMITS, write_otio
 from .key_panel import KeyPanel
+from .mask_editor import MaskEditor
 from .material_notice import MaterialNotice, installed_root
 from .playback import LiveMonitor
 from .subtitle_editor import SubtitleEditor, SubtitlePanel
@@ -228,6 +229,8 @@ class Editor(QMainWindow):
         self.transform_button = button(
             "伸縮・切り抜き", self.adjust, "", "位置・XY 倍率・切り抜き範囲を編集（Ctrl+T）"
         )
+        self.mask_button = button("マスク", lambda: self.adjust(mask=True), "",
+                                  "モザイク・ぼかし・切り抜きと範囲のキーフレーム（Ctrl+Shift+M）")
         self.title_button = button("字幕  T", self.subtitle, "", "再生ヘッドに字幕を追加・編集（T）")
         tools = box(
             self.seqmenu,
@@ -237,6 +240,7 @@ class Editor(QMainWindow):
             self.range_button,
             self.title_button,
             self.transform_button,
+            self.mask_button,
             button("分割", lambda: self.do("split"), "flat", "Ctrl+K"),
             button("削除", lambda: self.do("delete"), "flat", "Delete"),
             button("詰めて削除", lambda: self.do("ripple"), "flat", "Shift+Delete"),
@@ -472,6 +476,7 @@ class Editor(QMainWindow):
                 ("一次編集…", "", self.primary),
                 ("字幕を追加・編集…", "T", self.subtitle),
                 ("伸縮・切り抜き…", "Ctrl+T", self.adjust),
+                ("マスク…", "Ctrl+Shift+M", lambda: self.adjust(mask=True)),
                 ("キーフレーム", "Shift+K", self.open_keys),
                 ("分割", "Ctrl+K", lambda: self.do("split")),
                 ("削除", "Delete", lambda: self.do("delete")),
@@ -514,8 +519,9 @@ class Editor(QMainWindow):
             "1. 素材フォルダを選択。Ctrl キーで複数の動画を選び、一次編集で順番と無音を確認します。\n\n"
             "2. タイムラインに動画・画像をドラッグ。V5 が最前面。音声は A レーンへ。クリップ端をドラッグして長さを調整します。\n\n"
             "映像をダブルクリックして伸縮・切り抜き。四隅で拡大縮小、辺で横幅や高さを変更。切り抜きでは残す範囲を囲みます。\n\n"
+            "動画・画像を選んで「マスク」で範囲を囲むと、モザイク・ぼかし・切り抜きができます。◇ で最初のキーを追加し、別の時刻で枠を動かすと位置と大きさが変化します。\n\n"
             "Shift+K でキーフレーム。◇で現在の値を記録し、別の時刻で倍率・位置・音量を変更。Alt＋クリックでも追加できます。\n\n"
-            "T で字幕を追加。字幕をダブルクリックで再編集。編集 → 環境設定で既定のフォントを選択できます。追加した書体は使用した作品の fonts/ に保存し、assets.yml に記録します。\n\n"
+            "T で字幕を追加。文字を選ぶと選択部分の文字色とサイズを変更できます。編集 → 環境設定で既定のフォントを選択できます。追加した書体は使用した作品の fonts/ に保存し、assets.yml に記録します。\n\n"
             "時間の範囲指定は R または Shift＋ドラッグ。上のボタンで、選んだ区間だけを残すか削除します。Esc で解除。\n\n"
             "3. 目盛りをクリックでシーク。Space で再生。重い素材はプログラム右上で「軽量」に切り替えます。Ctrl+K で分割、Shift+Delete で詰めて削除。\n\n"
             "4. 鍵はロック、目は表示、M はミュート、S はソロ。音量はプロパティで設定。Ctrl+S で保存します。セットアップ版の初回保存では作品名を指定できます。\n\n"
@@ -606,6 +612,7 @@ class Editor(QMainWindow):
         self.export_button.setEnabled(bool(seq["clips"]))
         self.title_button.setEnabled(bool(seq["clips"]))
         self.transform_button.setEnabled(any(c["track"].startswith("V") for c in seq["clips"]))
+        self.mask_button.setEnabled(self.transform_button.isEnabled())
         self.demo.setVisible(not self.p["assets"])
         self.timeline.bind(seq, self.p["assets"], self.waves, self.selected, self.head)
         if fit and seq["clips"]:
@@ -959,7 +966,7 @@ class Editor(QMainWindow):
                 return self.adjust(c["id"], n)
         self.note("編集する動画・画像の上をダブルクリックしてください。")
 
-    def adjust(self, ident=None, n=None):
+    def adjust(self, ident=None, n=None, *, mask=False):
         if self.busy or not self.root:
             return
         if not ident:
@@ -968,6 +975,12 @@ class Editor(QMainWindow):
                 ident = next(
                     (c["id"] for c in m.group(self.s, selected) if c["track"].startswith("V")), None
                 )
+            elif mask:
+                n = min(self.head, m.length(self.s) - 1)
+                layers = [c for c in self.s["clips"] if c["track"].startswith("V")
+                          and not self.s["tracks"][c["track"]]["off"] and c["at"] <= n < m.end(c)]
+                if layers:
+                    ident = max(layers, key=lambda c: int(c["track"][1:]))["id"]
             else:
                 return self.adjust_at(0.5, 0.5)
         if not ident:
@@ -1005,6 +1018,16 @@ class Editor(QMainWindow):
                 for item in self.s["clips"]
             ):
                 warning = "編集画面では上のトラックを一時的に隠しています。"
+            if mask:
+                dialog = MaskEditor(self, c, spec, n, back, source, warning)
+                try:
+                    if dialog.exec():
+                        self.change(lambda p: m.set_mask(p, ident, dialog.mask), select=True)
+                        self.seek(c["at"] + dialog.frame)
+                        self.note("マスクを更新しました。Space で再生　／　Ctrl+Z で元に戻す")
+                finally:
+                    dialog.deleteLater()
+                return
             animated = bool(c.get("keyframes") or self.tabs.currentWidget() is self.key_area)
             current = dict(c, visual=keyframes.visual(c, n))
             dlg = Transform(self, a, spec, current, m.timecode(n, self.s), back, source, warning)
@@ -1017,7 +1040,10 @@ class Editor(QMainWindow):
                             base = dict(c.get("visual") or geometry.defaults(), crop=dlg.visual["crop"])
                             m.set_visual(m.active(p), p["assets"], ident, base)
                             return m.edit_key(p, ident, n-c["at"], {k: dlg.visual[k] for k in keyframes.VIDEO})
-                        return m.set_visual(m.active(p), p["assets"], ident, dlg.visual)
+                        visual = dict(dlg.visual)
+                        if "mask" in visual:
+                            visual["mask"] = c["visual"]["mask"]
+                        return m.set_visual(m.active(p), p["assets"], ident, visual)
 
                     self.change(apply, select=True)
                     if dlg.key_record.isChecked():

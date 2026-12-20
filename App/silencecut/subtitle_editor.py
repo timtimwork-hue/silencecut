@@ -210,8 +210,8 @@ class SubtitleEditor(QDialog):
             "選択中の文字を基本サイズに戻す。選択がなければ全文が対象。",
         )
         self.text.selectionChanged.connect(self.sync_selection)
-        self.undo_text = button("↶", self.text.undo, "flat", "本文・選択サイズを元に戻す（Ctrl＋Z）")
-        self.redo_text = button("↷", self.text.redo, "flat", "本文・選択サイズをやり直す（Ctrl＋Y）")
+        self.undo_text = button("↶", self.text.undo, "flat", "本文・選択書式を元に戻す（Ctrl＋Z）")
+        self.redo_text = button("↷", self.text.redo, "flat", "本文・選択書式をやり直す（Ctrl＋Y）")
         self.undo_text.setEnabled(False)
         self.redo_text.setEnabled(False)
         self.text.undoAvailable.connect(self.undo_text.setEnabled)
@@ -224,6 +224,7 @@ class SubtitleEditor(QDialog):
         self.edge.setToolTip("文字の外側の線幅。0 px でエッジを非表示にします。")
         self.edge_colour = button("エッジ色", lambda: self.pick_color(True))
         self.colour = button("文字色", self.pick_color)
+        self.colour.setToolTip("選択した文字だけに適用。選択がなければ字幕全体を同じ色にします。")
         self.box = QCheckBox("背景をつける")
         self.box.setChecked(settings["box"])
         self.align = combo()
@@ -256,7 +257,7 @@ class SubtitleEditor(QDialog):
                 self.selection_size,
                 self.reset_size,
                 1,
-                label("本文をドラッグして文字を選択", "hint"),
+                label("文字を選んでサイズ・文字色を変更", "hint"),
             ),
             box(
                 label("開始"),
@@ -328,6 +329,22 @@ class SubtitleEditor(QDialog):
             self.selection_size.setValue(next(iter(sizes)) if len(sizes) == 1 else base)
         self.reset_size.setText("選択を標準に" if sizes else "全体を標準に")
         self.reset_size.setEnabled(bool(self.settings.get("size_ranges")))
+        colors = self.text.selection_values("color", self.settings["color"])
+        self.selected_color = next(iter(colors)) if len(colors) == 1 else self.settings["color"]
+        if len(colors) > 1:
+            self.colour.setStyleSheet("")
+            self.colour.setText("選択色  混在")
+        else:
+            self.swatch(self.colour, "選択色" if colors else "文字色", self.selected_color)
+
+    @staticmethod
+    def swatch(widget, name, value):
+        color = QColor(value)
+        ink = "#17181a" if color.lightness() > 135 else "white"
+        widget.setStyleSheet(
+            f"QPushButton:enabled {{background:{color.name()};color:{ink};border:1px solid #707277;}}"
+        )
+        widget.setText(name + "  " + color.name().upper())
 
     def populate(self, preferred):
         self.sync = True
@@ -379,16 +396,21 @@ class SubtitleEditor(QDialog):
 
     def pick_color(self, edge=False):
         key = "outline_color" if edge else "color"
+        selection = self.text.textCursor().hasSelection()
         c = QColorDialog.getColor(
-            QColor(self.settings.get(key, captions.OUTLINE_COLOR)),
+            QColor(self.settings.get(key, captions.OUTLINE_COLOR) if edge else self.selected_color),
             self,
-            "エッジの色" if edge else "字幕の文字色",
+            "エッジの色" if edge else "選択した文字の色" if selection else "字幕全体の文字色",
         )
         if c.isValid():
-            if edge and c.name() == captions.OUTLINE_COLOR:
+            if not edge and selection:
+                self.text.style_selection("color", c.name() if c.name() != self.settings["color"].lower() else None)
+            elif edge and c.name() == captions.OUTLINE_COLOR:
                 self.settings.pop(key, None)
             else:
                 self.settings[key] = c.name()
+                if not edge and self.settings.get("color_ranges"):
+                    self.text.style_selection("color", None)
             self.refresh()
 
     def pick_files(self):
@@ -455,10 +477,11 @@ class SubtitleEditor(QDialog):
             box=self.box.isChecked(),
         )
         self.text.set_base(self.size_field.value())
-        if text.strip() and (sizes := self.text.sizes()):
-            self.settings["size_ranges"] = sizes
-        else:
-            self.settings.pop("size_ranges", None)
+        for key in ("size", "color"):
+            if text.strip() and (ranges := self.text.ranges(key)):
+                self.settings[key + "_ranges"] = ranges
+            else:
+                self.settings.pop(key + "_ranges", None)
         self.sync_selection()
         self.font_file.setText(face.get("file", "Windows のフォントを使用"))
         self.font_file.setToolTip(self.font_file.text())
@@ -467,16 +490,7 @@ class SubtitleEditor(QDialog):
         with QSignalBlocker(self.edge_toggle):
             self.edge_toggle.setChecked(bool(self.edge.value()))
         self.edge_colour.setEnabled(bool(self.edge.value()))
-        for widget, name, value in (
-            (self.colour, "文字色", self.settings["color"]),
-            (self.edge_colour, "エッジ色", self.settings.get("outline_color", captions.OUTLINE_COLOR)),
-        ):
-            color = QColor(value)
-            ink = "#17181a" if color.lightness() > 135 else "white"
-            widget.setStyleSheet(
-                f"QPushButton:enabled {{background:{color.name()};color:{ink};border:1px solid #707277;}}"
-            )
-            widget.setText(name + "  " + color.name().upper())
+        self.swatch(self.edge_colour, "エッジ色", self.settings.get("outline_color", captions.OUTLINE_COLOR))
         at, stop = self.start.value(), self.stop.value()
         self.time.setText(m.timecode(at, self.sequence) + " – " + m.timecode(stop, self.sequence))
         reason = ""

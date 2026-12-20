@@ -15,13 +15,14 @@ def edit_text(clip, text, start=0):
         if style not in clip:
             continue
         v = clip[style]
-        spans = [
-            dict(r, start=max(0, r["start"] - start), end=min(len(text), r["end"] - start))
-            for r in v.pop("size_ranges", [])
-            if start < r["end"] and r["start"] < start + len(text)
-        ]
-        if spans:
-            v["size_ranges"] = spans
+        for key in ("size_ranges", "color_ranges"):
+            spans = [
+                dict(r, start=max(0, r["start"] - start), end=min(len(text), r["end"] - start))
+                for r in v.pop(key, [])
+                if start < r["end"] and r["start"] < start + len(text)
+            ]
+            if spans:
+                v[key] = spans
         v["text"] = text
     if "speech" in clip:
         clip["speech"]["edited"] = True
@@ -52,6 +53,8 @@ def merge(p, ident):
     c = m.clip(s, ident)
     m.unlocked(s, c["track"])
     other = following(s, c)
+    if "portrait" in other and "portrait" not in c:
+        c["portrait"] = deepcopy(c["caption"])
     for k in ("caption", "portrait"):
         if k not in c:
             continue
@@ -62,6 +65,10 @@ def merge(p, ident):
             first.setdefault("size_ranges", []).append(
                 dict(r, start=r["start"] + delta, end=r["end"] + delta)
             )
+        for lo, hi, color in captions.color_runs(second):
+            if color.lower() != first["color"].lower():
+                first.setdefault("color_ranges", []).append(dict(start=lo + delta, end=hi + delta, color=color))
+                p["version"] = max(6, p["version"])
     if "speech" in c or "speech" in other:
         meta = deepcopy(c.get("speech") or other["speech"])
         meta["refs"] = list(
@@ -127,6 +134,8 @@ def apply_corrections(p, changes):
         for style in ("caption", "portrait"):
             if style in c:
                 c[style].pop("size_ranges", None)
+                if "color_ranges" in c[style]:
+                    c[style]["color_ranges"] = captions.remap_colors(c[style], new)
         edit_text(c, new)
     m.check(s, p["assets"])
 
@@ -136,6 +145,18 @@ def stamp(s, n, fmt):
         t = round(n * 100 / m.rate(s))
         return f"{t // 360000}:{t // 6000 % 60:02}:{t // 100 % 60:02}.{t % 100:02}"
     return m.timecode(n, s).replace(".", "," if fmt == "srt" else ".")
+
+
+def ass_text(v):
+    body = []
+    previous = "#ffffff"
+    for lo, hi, color in captions.color_runs(v):
+        if color.lower() != previous.lower():
+            body.append(r"{\1c&H" + (color[5:7] + color[3:5] + color[1:3]).upper() + "&}")
+            previous = color
+        chunk = v["text"][lo:hi].replace("\r", "")
+        body.append(chunk.replace("\\", "＼").replace("{", "｛").replace("}", "｝").replace("\n", r"\N"))
+    return "".join(body)
 
 
 def export_text(s, lane, fmt):
@@ -175,7 +196,7 @@ def export_text(s, lane, fmt):
         if fmt == "txt":
             output.append(text)
         elif fmt == "ass":
-            body = text.replace("\\", "＼").replace("{", "｛").replace("}", "｝").replace("\n", r"\N")
+            body = ass_text(c["caption"])
             output.append(f"Dialogue: 0,{a},{b},Default,,0,0,0,,{body}")
         else:
             body = "\n".join(line for line in text.splitlines() if line.strip())

@@ -10,7 +10,7 @@ from fractions import Fraction
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 
-from . import captions, geometry, keyframes, external
+from . import captions, geometry, keyframes, external, masks
 from .media import Job, filepath
 from .model import SR, audible, end, gain, length, rate, samples, sec
 
@@ -270,13 +270,22 @@ def graph(root, assets, s, spec=None, title_stream=None):
                         f"setpts=PTS-STARTPTS,fps={fps}:start_time=0:round=near"
                     )
                 )
+                def layer_source():
+                    stream = f"{source(c, True)}{timing}"
+                    mask = c.get("visual", {}).get("mask")
+                    if mask:
+                        if mask["keys"]:
+                            stream += "," + pad
+                        stream = masks.filters(lines, stream, mask, f"mask{i}_{j}", lo - c["at"], count)
+                    return stream
+
                 if c.get("keyframes"):
                     crop, scale, pos = motion_filters(c, a, spec, lo, count, fps, regions[c["id"]])
                     label = f"motion{i}_{j}"
                     lines.append(f"{line},format={canvas_fmt}[base{label}]")
                     # 静止画の複製を先に行い、拡大率をフレームごとに再評価する。
                     lines.append(
-                        f"{source(c, True)}{timing},{crop},{pad},format={layer_fmt},{scale}[{label}]"
+                        f"{layer_source()},{crop},{pad},format={layer_fmt},{scale}[{label}]"
                     )
                     line = f"[base{label}][{label}]overlay={pos}:format={overlay_fmt}:shortest=1:alpha=straight"
                     continue
@@ -291,7 +300,7 @@ def graph(root, assets, s, spec=None, title_stream=None):
                 lines.append(f"{line},format={canvas_fmt}[base{label}]")
                 # 原本の表示方向で先にクロップし、透明度を保ったまま合成する。
                 lines.append(
-                    f"{source(c, True)}{timing},crop={cw}:{ch}:{l}:{t}:exact=1,"
+                    f"{layer_source()},crop={cw}:{ch}:{l}:{t}:exact=1,"
                     f"scale={tw}:{th},setsar=1,format={layer_fmt},{pad}[{label}]"
                 )
                 line = f"[base{label}][{label}]overlay=x={x}:y={y}:format={overlay_fmt}:shortest=1:alpha=straight"

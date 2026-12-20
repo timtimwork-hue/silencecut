@@ -12,7 +12,7 @@ import numpy as np
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QImage, QImageReader, QPainter
 
-from . import captions, geometry, keyframes, render
+from . import captions, geometry, keyframes, masks, render
 from . import model as m
 from .media import Cancelled, filepath
 
@@ -155,11 +155,13 @@ def read_still(path):
     return image
 
 
-def overlay(painter, image, asset, spec, visual):
+def overlay(painter, image, asset, spec, visual, *, masked=False):
     region = geometry.raster(asset, spec, visual)
     if region:
         src, dest = region
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        if not masked:
+            image = masks.apply(image, visual.get("mask"))
         painter.drawImage(QRect(*dest), image, QRect(*src))
 
 
@@ -410,10 +412,14 @@ class DecoderPool:
         self.session = None
 
 
+def backdrop(root, assets, sequence, spec, clip):
+    below = [c for c in sequence["clips"] if c["track"].startswith("V") and c["track"] < clip["track"]]
+    return Plan(root, assets, dict(sequence, clips=below), spec)
+
+
 def capture(root, assets, sequence, spec, clip, n, job):
     """ドラッグ開始前に背面と選択素材を一度だけ読む。選択より上のトラックは一時的に隠す。"""
-    below = [c for c in sequence["clips"] if c["track"].startswith("V") and c["track"] < clip["track"]]
-    plan = Plan(root, assets, dict(sequence, clips=below), spec)
+    plan = backdrop(root, assets, sequence, spec, clip)
     session = Session(plan, n, n + 1, cancelled=job.stop)
     pool = DecoderPool()
     try:

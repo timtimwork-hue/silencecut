@@ -45,6 +45,8 @@ def validate(c):
 def shift_start(c, delta):
     for point in c.get("keyframes", ()):
         point["frame"] -= delta
+    for point in c.get("visual", {}).get("mask", {}).get("keys", ()):
+        point["frame"] -= delta
 
 
 def visible(c):
@@ -94,6 +96,10 @@ def values(c, frame):
 
 def visual(c, n):
     v = c.get("visual") or geometry.defaults()
+    if v.get("mask", {}).get("keys"):
+        from .masks import at
+
+        v = dict(v, mask=at(v["mask"], n - c["at"]))
     return dict(v, **values(c, n - c["at"])) if c.get("keyframes") else v
 
 

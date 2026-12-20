@@ -351,7 +351,7 @@ class Timeline(QAbstractScrollArea):
                     if subtitle
                     else (
                         ("∞  " if c["link"] else "")
-                        + ("fx  " if c.get("visual") else "")
+                        + ("マスク  " if c.get("visual", {}).get("mask") else "fx  " if c.get("visual") else "")
                         + Path(self.assets[c["asset"]]["file"]).name
                     )
                 )

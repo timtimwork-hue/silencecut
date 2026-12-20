@@ -2,6 +2,8 @@
 
 import math
 import re
+from bisect import bisect_right
+from difflib import SequenceMatcher
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import (
@@ -23,7 +25,7 @@ from PySide6.QtGui import (
 from . import fonts
 
 OUTLINE_COLOR = "#0a0b0e"
-OPTIONAL = {"size_ranges", "outline_color"}
+OPTIONAL = {"size_ranges", "color_ranges", "outline_color"}
 
 
 def defaults():
@@ -48,20 +50,23 @@ def validate(v):
     for color in (v["color"], v.get("outline_color", OUTLINE_COLOR)):
         if not isinstance(color, str) or not re.fullmatch("#[0-9a-fA-F]{6}", color):
             raise ValueError("字幕の色が不正です。")
-    ranges = v.get("size_ranges", [])
-    if not isinstance(ranges, list):
-        raise ValueError("字幕の文字サイズの指定が不正です。")
-    last = 0
-    for r in ranges:
-        if (
-            not isinstance(r, dict)
-            or set(r) != {"start", "end", "size"}
-            or any(type(value) is not int for value in r.values())
-            or not last <= r["start"] < r["end"] <= len(v["text"])
-            or not 12 <= r["size"] <= 220
-        ):
-            raise ValueError("字幕の文字サイズまたは選択範囲が不正です。")
-        last = r["end"]
+    for key in ("size", "color"):
+        ranges = v.get(key + "_ranges", [])
+        if not isinstance(ranges, list):
+            raise ValueError("字幕の選択書式が不正です。")
+        last = 0
+        for r in ranges:
+            if (
+                not isinstance(r, dict) or set(r) != {"start", "end", key}
+                or type(r["start"]) is not int or type(r["end"]) is not int
+                or not last <= r["start"] < r["end"] <= len(v["text"])
+            ):
+                raise ValueError("字幕の選択範囲が不正です。")
+            if key == "size" and (type(r[key]) is not int or not 12 <= r[key] <= 220):
+                raise ValueError("字幕の文字サイズが不正です。")
+            if key == "color" and (not isinstance(r[key], str) or not re.fullmatch("#[0-9a-fA-F]{6}", r[key])):
+                raise ValueError("字幕の文字色が不正です。")
+            last = r["end"]
     if v["align"] not in ("left", "center", "right") or not isinstance(v["box"], bool):
         raise ValueError("字幕の配置が不正です。")
     for k, low, high in (("size", 12, 220), ("outline", 0, 20), ("x", 0, 100), ("y", 0, 100)):
@@ -89,6 +94,7 @@ def next_style(v):
     """連続入力では直前の字幕の基本書式だけを引き継ぐ。"""
     result = dict(v, text="")
     result.pop("size_ranges", None)
+    result.pop("color_ranges", None)
     return result
 
 
@@ -100,6 +106,41 @@ def utf16_offsets(text):
     return positions
 
 
+def color_runs(v):
+    """基本色も含めた連続区間。位置は Python の文字単位。"""
+    offset = 0
+    for r in v.get("color_ranges", ()):
+        if offset < r["start"]:
+            yield offset, r["start"], v["color"]
+        yield r["start"], r["end"], r["color"]
+        offset = r["end"]
+    if offset < len(v["text"]):
+        yield offset, len(v["text"]), v["color"]
+
+
+def remap_colors(v, text):
+    """別向きの字幕や辞書修正で、変更箇所に続く文字の色がずれないようにする。"""
+    if not v.get("color_ranges"):
+        return []
+    old = [color for lo, hi, color in color_runs(v) for _ in range(hi - lo)]
+    result = []
+    for action, i, j, a, b in SequenceMatcher(None, v["text"], text, autojunk=False).get_opcodes():
+        if action == "equal":
+            colors = old[i:j]
+        elif action == "replace" and len(set(old[i:j])) == 1:
+            colors = [old[i]] * (b - a)
+        else:
+            continue
+        for n, color in enumerate(colors, a):
+            if color == v["color"]:
+                continue
+            if result and result[-1]["end"] == n and result[-1]["color"] == color:
+                result[-1]["end"] = n + 1
+            else:
+                result.append(dict(start=n, end=n + 1, color=color))
+    return result
+
+
 def styled_path(v, font, width):
     """行内のベースライン、折り返し、代替書体を Qt の組版結果から得る。"""
     opts = QTextOption()
@@ -108,7 +149,9 @@ def styled_path(v, font, width):
     lines = []
     start = 0
     y = 0.0
-    ranges = v["size_ranges"]
+    ranges = v.get("size_ranges", [])
+    colors = [color for lo, hi, color in color_runs(v) for _ in range(hi - lo)]
+    flags = QTextLayout.GlyphRunRetrievalFlag
     index = 0
     for paragraph in v["text"].split("\n"):
         end = start + len(paragraph)
@@ -142,19 +185,31 @@ def styled_path(v, font, width):
             rows_here.append(line)
         layout.endLayout()
         for line in rows_here:
-            outline = QPainterPath()
-            for run in line.glyphRuns():
+            outlines = {}
+            for run in layout.glyphRuns(line.textStart(), line.textLength(),
+                                        flags.DefaultRetrievalFlags | flags.RetrieveStringIndexes):
                 raw = run.rawFont()
-                for glyph, position in zip(run.glyphIndexes(), run.positions()):
+                for glyph, position, pos in zip(run.glyphIndexes(), run.positions(), run.stringIndexes()):
+                    color = colors[start + bisect_right(offsets, pos) - 1]
+                    if color not in outlines:
+                        outlines[color] = QPainterPath()
+                    outline = outlines[color]
                     outline.addPath(raw.pathForGlyph(glyph).translated(position))
-            lines.append((line.naturalTextWidth(), outline))
+            lines.append((line.naturalTextWidth(), outlines))
         start = end + 1
     maximum = max((w for w, _ in lines), default=0)
     path = QPainterPath()
     path.setFillRule(Qt.FillRule.WindingFill)
-    for wide, outline in lines:
-        path.addPath(outline.translated((maximum - wide) * factor, 0))
-    return path
+    fills = {}
+    for wide, outlines in lines:
+        for color, outline in outlines.items():
+            if color not in fills:
+                fills[color] = QPainterPath()
+                fills[color].setFillRule(Qt.FillRule.WindingFill)
+            fills[color].addPath(outline.translated((maximum - wide) * factor, 0))
+    for fill in fills.values():
+        path.addPath(fill)
+    return path, fills
 
 
 def rows(text, font, max_width):
@@ -191,8 +246,8 @@ def paint(v, w, h):
     scale = min(w, h) / 1080
     pad = max(v["outline"] + 3, v["size"] * (0.36 if v["box"] else 0.12))
     width = w * 0.92 / scale - 2 * pad
-    if v.get("size_ranges"):
-        path = styled_path(v, font, width)
+    if v.get("size_ranges") or v.get("color_ranges"):
+        path, fills = styled_path(v, font, width)
     else:
         # 従来のプロジェクトは既存の行送りと字間を維持する。
         metrics = QFontMetricsF(font)
@@ -204,6 +259,7 @@ def paint(v, w, h):
         factor = {"left": 0, "center": 0.5, "right": 1}[v["align"]]
         for i, (text, wide) in enumerate(zip(lines, widths)):
             path.addText(QPointF((maximum - wide) * factor, i * metrics.lineSpacing()), font, text)
+        fills = {v["color"]: path}
     bounds = path.boundingRect()
     if bounds.isEmpty():
         raise ValueError("表示できる文字を入力してください。")
@@ -226,7 +282,8 @@ def paint(v, w, h):
             pen = QPen(QColor(v.get("outline_color", OUTLINE_COLOR)), 2 * v["outline"])
             pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
             painter.strokePath(path, pen)
-        painter.fillPath(path, QColor(v["color"]))
+        for color, fill in fills.items():
+            painter.fillPath(fill, QColor(color))
     x = max(0, min(w - tw, round(w * v["x"] / 100 - tw / 2)))
     y = max(0, min(h - th, round(h * v["y"] / 100 - th / 2)))
     return image, x, y

@@ -102,7 +102,7 @@ def save(folder, p, root, bank=None):
 
 def load(folder, notices=None):
     p = json.loads((Path(folder) / "project.json").read_text(encoding="utf-8"))
-    if p.get("version") not in (1, 2, 3, 4, 5):
+    if p.get("version") not in (1, 2, 3, 4, 5, 6):
         raise ValueError("対応していないプロジェクトの版です。")
     if "private_transcript" in p:
         key = p.pop("private_transcript")

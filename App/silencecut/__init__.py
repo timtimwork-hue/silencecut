@@ -1,3 +1,3 @@
 """SilenceCut — Windows 用の非破壊動画編集。"""
 
-__version__ = "0.8.1"
+__version__ = "0.8.2"

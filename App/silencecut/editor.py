@@ -1941,6 +1941,7 @@ class Editor(QMainWindow):
                 + "\n".join(sorted(set(missing)))
             )
         written = []
+        methods = []
 
         def encode(job):
             self.verify_active(job)
@@ -1952,6 +1953,7 @@ class Editor(QMainWindow):
                 )
                 render.render(self.root, self.p["assets"], self.s, spec, path, job)
                 written.append(path.resolve())
+                methods.append(job.encoder_label)
 
         try:
             run_job(self, "メディアを書き出しています", encode)
@@ -1963,7 +1965,9 @@ class Editor(QMainWindow):
                         self.p["outputs"].append(rel)
                         self.dirty = True
             self.note(f"書き出し完了 {len(written)} / {len(targets)} 件")
-        QMessageBox.information(self, "書き出し完了", "\n".join(map(str, written)))
+        QMessageBox.information(self, "書き出し完了", "\n\n".join(
+            f"{path}\n処理方式　{method}" for path, method in zip(written, methods)
+        ))
 
     def otio(self):
         if not self.s["clips"]:

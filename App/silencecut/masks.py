@@ -102,13 +102,15 @@ def effect(mask, alpha=False):
     return "gblur", f"sigma={strength}:planes={planes}"
 
 
-def filtered(image, mask, alpha=False):
+def filtered(image, mask, alpha=False, region=None):
     """PyAV の同じフィルタを再利用。ドラッグ中は範囲だけを再合成する。"""
     name, args = effect(mask, alpha)
-    signature = image.width(), image.height(), name, args
-    stamp = signature, image.cacheKey()
+    stamp = image.cacheKey(), name, args, region
     if getattr(_cache, "stamp", None) == stamp:
         return _cache.image
+    if region:
+        image = image.copy(*region)
+    signature = image.width(), image.height(), name, args
     # 透明な字幕は乗算済みの色と不透明度を一緒に加工し、白い字の輪郭も隠す。
     fmt = QImage.Format.Format_RGBA8888_Premultiplied if alpha else QImage.Format.Format_RGBA8888
     source = image.convertToFormat(fmt)
@@ -147,6 +149,16 @@ def faded(image, opacity):
     return result
 
 
+def mosaic_region(mask, width, height):
+    """原画の左上をブロックの原点に保ち、マスクに触れるブロックだけ処理。"""
+    x, y, w, h = pixels(mask, width, height)
+    size = mask["strength"]
+    left, top = x - x % size, y - y % size
+    right = min(width, (x + w + size - 1) // size * size)
+    bottom = min(height, (y + h + size - 1) // size * size)
+    return left, top, right - left, bottom - top
+
+
 def apply(image, mask, *, alpha=False):
     if not mask or mask.get("opacity") == 0:
         return image
@@ -158,18 +170,26 @@ def apply(image, mask, *, alpha=False):
     else:
         path.addRect(bounds)
     fmt = QImage.Format.Format_ARGB32_Premultiplied if alpha else QImage.Format.Format_ARGB32
+    x = y = 0
     if mask["mode"] == "cutout":
         result = faded(image, 100-opacity)
         layer = image
     else:
         result = QImage(image).convertToFormat(fmt)
-        layer = filtered(image, mask, alpha)
+        region = None
+        if mask["mode"] == "mosaic":
+            bounds_px = mosaic_region(mask, image.width(), image.height())
+            # 小さな字幕や全面に近い範囲ではコピーを増やさない。
+            if bounds_px[2] * bounds_px[3] < image.width() * image.height() * 0.75:
+                region = bounds_px
+                x, y = region[:2]
+        layer = filtered(image, mask, alpha, region)
     with QPainter(result) as painter:
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
         if mask["mode"] != "cutout":
             painter.setOpacity(opacity/100)
         painter.setClipPath(path)
-        painter.drawImage(0, 0, layer)
+        painter.drawImage(x, y, layer)
     return result
 
 
@@ -195,21 +215,70 @@ def coverage(mask, offset, count):
     return "if(eq(X,0)," + ";".join(edges) + ");" + test
 
 
-def filters(lines, source, mask, label, offset, count):
+def fill_matte(plane, shape, rect, value):
+    """画素中心での内外判定。楕円の左右端だけを行ごとに求める。"""
+    x, y, w, h = rect
+    plane.fill(0)
+    if shape == "rect":
+        plane[y:y + h, x:x + w] = value
+        return
+    distance = (2 * np.arange(h, dtype=np.float64) + 1 - h) / h
+    span = np.sqrt(w * w * (1 - distance * distance)).astype(np.int32)
+    for row, inset in enumerate(((w - span) // 2).tolist(), y):
+        plane[row, x + inset:x + w - inset] = value
+
+
+def matte_file(path, size, mask, offset, count, job, limit):
+    """原寸の白黒マスクを1枚ずつ圧縮する。動きがなければ1枚のみ。"""
+    w, h = size
+    strength = round(255 * mask.get("opacity", 100) / 100)
+    encoder = av.CodecContext.create("png", "w")
+    encoder.width, encoder.height = size
+    encoder.pix_fmt = "gray"
+    encoder.thread_count = 1
+    encoder.options = {"compression_level": "1"}
+    encoder.time_base = Fraction(1, 30)
+    plane = np.empty((h, w), dtype=np.uint8)
+    last = None
+    with path.open("xb") as f:
+        for frame in range(count):
+            job.check()
+            if count > 90 and frame % 30 == 0:
+                job.progress(0, f"マスクの準備中　{frame + 1} / {count}")
+            bounds = pixels(at(mask, offset + frame), w, h)
+            if bounds != last:
+                fill_matte(plane, mask["shape"], bounds, strength)
+                packets = encoder.encode(av.VideoFrame.from_ndarray(plane, format="gray"))
+                if len(packets) != 1:
+                    return False
+                packed = bytes(packets[0])
+                last = bounds
+            if f.tell() + len(packed) > limit:
+                return False
+            f.write(packed)
+    return True
+
+
+def filters(lines, source, mask, label, offset, count, *, prepared=None):
     """原本の向きで合成してからクロップ・倍率・レーン合成を適用。元の透過も保持する。"""
     validate(mask)
     opacity = mask.get("opacity", 100)
     if not opacity:
         return source
-    test = coverage(mask, offset, count)
     base, matte, fx = (f"[{label}{k}]" for k in ("base", "matte", "fx"))
     if mask["mode"] == "cutout":
+        test = coverage(mask, offset, count)
         lines.append(f"{source},format=gbrap,split=2{base}[{label}alpha]")
         weight = f"(1-{opacity}/100+({test})*{opacity}/100)" if opacity < 100 else f"({test})"
         lines.append(f"[{label}alpha]alphaextract,geq=lum='{weight}*p(X,Y)':i=nearest{matte}")
         return f"{base}{matte}alphamerge"
     name, args = effect(mask)
-    lines.append(f"{source},format=gbrap,split=3{base}[{label}input][{label}gray]")
+    if prepared:
+        lines.append(f"{source},format=gbrap,split=2{base}[{label}input]")
+        lines.append(f"{prepared}format=gbrap{matte}")
+    else:
+        test = coverage(mask, offset, count)
+        lines.append(f"{source},format=gbrap,split=3{base}[{label}input][{label}gray]")
+        lines.append(f"[{label}gray]alphaextract,geq=lum='({test})*{round(255*opacity/100)}',format=gbrap{matte}")
     lines.append(f"[{label}input]{name}={args}{fx}")
-    lines.append(f"[{label}gray]alphaextract,geq=lum='({test})*{round(255*opacity/100)}',format=gbrap{matte}")
     return f"{base}{fx}{matte}maskedmerge=planes=7"

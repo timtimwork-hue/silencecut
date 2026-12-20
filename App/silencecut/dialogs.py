@@ -478,7 +478,7 @@ class Export(QDialog):
     def __init__(self, owner):
         super().__init__(owner)
         self.setWindowTitle("書き出し　／　メディア")
-        self.resize(1000, 590)
+        self.resize(1020, 644)
         self.owner = owner
         self.s = active(owner.p)
         self.specs = deepcopy(owner.p["export"] or render.presets())
@@ -522,6 +522,14 @@ class Export(QDialog):
         form = QFormLayout()
         form.setSpacing(9)
         form.addRow("映像", self.video)
+        self.encoder = QComboBox()
+        for key, title in render.encoding.MODES.items():
+            self.encoder.addItem(title, key)
+        self.encoder.setToolTip(
+            "自動では Intel QSV → NVIDIA NVENC → AMD AMF の順に確認し、\n"
+            "使えない場合は CPU に切り替えます。低負荷は同時に処理する数を抑えます。"
+        )
+        form.addRow("処理方式", self.encoder)
         form.addRow("サイズ", box(self.widthbox, label("×"), self.heightbox))
         form.addRow("fps", self.fps)
         form.addRow("ビットレート", self.bitrate)
@@ -562,7 +570,7 @@ class Export(QDialog):
         self.video.currentTextChanged.connect(self.codec_changed)
         for b in (self.widthbox, self.heightbox, self.x, self.y, self.bitrate):
             b.valueChanged.connect(self.change)
-        for b in (self.audio, self.fps, self.fit, self.burn):
+        for b in (self.audio, self.fps, self.fit, self.burn, self.encoder):
             b.currentTextChanged.connect(self.change)
         self.dest.textChanged.connect(self.change)
         self.only = False
@@ -570,7 +578,12 @@ class Export(QDialog):
 
     def codec_changed(self, txt):
         if self.current >= 0:
+            was_compressed = self.specs[self.current]["codec"] in render.encoding.PREFIX
             self.audio.setCurrentText(render.CODECS[txt][3])
+            if txt not in render.encoding.PREFIX:
+                self.encoder.setCurrentIndex(self.encoder.findData("cpu"))
+            elif not was_compressed:
+                self.encoder.setCurrentIndex(self.encoder.findData("auto"))
             self.change()
 
     def choose(self, i):
@@ -578,6 +591,7 @@ class Export(QDialog):
         spec = self.specs[i]
         self.burn.setCurrentIndex(int(not spec.get("burn", True)))
         self.video.setCurrentText(spec["codec"])
+        self.encoder.setCurrentIndex(self.encoder.findData(render.encoding.mode(spec)))
         self.audio.setCurrentText(spec["audio"])
         self.widthbox.setValue(spec["width"])
         self.heightbox.setValue(spec["height"])
@@ -623,11 +637,23 @@ class Export(QDialog):
             spec.pop("burn", None)
         self.x.setEnabled(bool(self.fit.currentIndex()))
         self.y.setEnabled(bool(self.fit.currentIndex()))
-        self.bitrate.setEnabled(spec["codec"] in ("H.264", "H.265"))
-        self.notice.setText(
-            "無圧縮 BGR24 は 8 bit RGB です。圧縮損失はありませんが、色変換による変化があります。"
-            "全形式で HDR・元の色域やビット深度の保持は保証されません。"
-        )
+        compressed = spec["codec"] in render.encoding.PREFIX
+        self.bitrate.setEnabled(compressed)
+        self.encoder.setEnabled(compressed)
+        if compressed and self.encoder.currentData() != "auto":
+            spec["encoder"] = self.encoder.currentData()
+        else:
+            spec.pop("encoder", None)
+        hint = ""
+        if compressed:
+            if render.encoding.mode(spec) in ("auto", "standard"):
+                hint = "GPU が使えない場合は自動で CPU に切り替えます。"
+            if render.encoding.quiet(spec):
+                hint += "低負荷では同時処理を減らします。"
+        if spec["codec"] == "RAW BGR24":
+            hint = "無圧縮 BGR24 は 8 bit RGB です。色変換による変化があります。"
+        self.notice.setText((hint or "CPU のみで書き出します。")
+                            + "\n全形式で HDR・元の色域やビット深度の保持は保証されません。")
         try:
             selected = self.selected()
             total = sum(render.estimate(self.s, self.specs[i]) for i in selected)

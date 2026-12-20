@@ -8,10 +8,10 @@ import shutil
 from copy import deepcopy
 from fractions import Fraction
 from pathlib import Path
-from tempfile import TemporaryDirectory, TemporaryFile
+from tempfile import TemporaryDirectory
 
-from . import captions, clip_masks, geometry, keyframes, external, masks
-from .media import Job, filepath
+from . import captions, clip_masks, encoding, geometry, keyframes, external, masks
+from .media import Job, filepath, probe
 from .model import SR, audible, end, gain, length, rate, samples, sec
 
 CODECS = {
@@ -57,6 +57,8 @@ def check_encoder(spec):
 def validate(spec):
     if spec["codec"] not in CODECS or spec["audio"] not in AUDIO:
         raise ValueError("未対応のコーデックです。")
+    if "encoder" in spec and (not isinstance(spec["encoder"], str) or spec["encoder"] not in encoding.MODES):
+        raise ValueError("書き出しの処理方式が不正です。")
     for k in ("width", "height"):
         if type(spec[k]) is not int or not 16 <= spec[k] <= 8192 or spec[k] % 2:
             raise ValueError("幅・高さには 16～8192 の偶数を指定してください。")
@@ -229,13 +231,43 @@ def gain_filter(s, c, start, actual, stop):
     return f"{base},aeval=exprs='val(0)*{factor}|val(1)*{factor}':c=stereo,aformat=sample_fmts=fltp"
 
 
-def graph(root, assets, s, spec=None, title_stream=None):
+def graph(root, assets, s, spec=None, title_stream=None, *, quiet=False, work=None, job=None):
     """1 本の原本につき 1 入力。合成映像とステレオ PCM のグラフを構成する。"""
     n = length(s)
     if not n:
         raise ValueError("タイムラインにクリップがありません。")
     args, lines, indexes = [], [], {}
     fps = rate(s)
+    # 複雑な編集でも作業ファイル・入力数を増やし続けない。超過分は従来の式で描く。
+    room = 0 if work is None else min(64 * 1024**2, shutil.disk_usage(work).free - estimate(s, spec) - 8 * 1024**2)
+    prepared_count = 0
+
+    def prepare_mask(a, mask, label, offset, count):
+        nonlocal room, prepared_count
+        if (room < 65536 or prepared_count >= 8 or mask["mode"] == "cutout"
+                or not mask.get("opacity", 100)):
+            return None
+        size = geometry.dimensions(a)
+        if size[0] * size[1] > 4096 * 2160:
+            return None
+        keys = mask["keys"]
+        moving = len(keys) >= 2 and keys[0]["frame"] < offset + count - 1 and keys[-1]["frame"] > offset
+        total = count if moving else 1
+        if total > 18000:
+            return None
+        path = work / (label + ".pngs")
+        if not masks.matte_file(path, size, mask, offset, total, job, room):
+            path.unlink(missing_ok=True)
+            room = 0
+            return None
+        room -= path.stat().st_size
+        idx = len(indexes)
+        indexes[("mask", label)] = idx
+        prepared_count += 1
+        args.extend(["-threads", "1", "-protocol_whitelist", "file", "-f", "image2pipe",
+                     "-framerate", str(fps), "-c:v", "png", "-i", path])
+        repeat = "" if moving else f"tpad=stop_mode=clone:stop={count - 1},"
+        return f"[{idx}:v]{repeat}setpts=PTS-STARTPTS,"
 
     def source(c, video):
         key = c["asset"]
@@ -244,7 +276,7 @@ def graph(root, assets, s, spec=None, title_stream=None):
             indexes[key] = len(indexes)
             if a.get("still"):
                 args.extend(["-f", "image2", "-pattern_type", "none", "-framerate", str(fps)])
-            args.extend(["-threads", "2", "-protocol_whitelist", "file", "-i", filepath(root, a)])
+            args.extend(["-threads", "1" if quiet else "2", "-protocol_whitelist", "file", "-i", filepath(root, a)])
         idx = a["video_index"] if video else a["audio"][c["audio"]]["index"]
         return f"[{indexes[key]}:{int(idx)}]"
 
@@ -281,7 +313,10 @@ def graph(root, assets, s, spec=None, title_stream=None):
                     if mask:
                         if mask["keys"]:
                             stream += "," + pad
-                        stream = masks.filters(lines, stream, mask, f"mask{i}_{j}", lo - c["at"], count)
+                        label = f"mask{i}_{j}"
+                        offset = lo - c["at"]
+                        matte = prepare_mask(a, mask, label, offset, count)
+                        stream = masks.filters(lines, stream, mask, label, offset, count, prepared=matte)
                     if c.get("opacity", 100) < 100:
                         stream += f',format=rgba,colorchannelmixer=aa={c["opacity"]/100:.2f}'
                     return stream
@@ -399,6 +434,8 @@ def graph(root, assets, s, spec=None, title_stream=None):
 
 def render(root, assets, s, spec, dest, job=None, preview=False):
     job = job or Job()
+    job.encoder_label = ""
+    job.check()
     dest = Path(dest).resolve()
     validate(spec)
     check_encoder(spec)
@@ -411,10 +448,13 @@ def render(root, assets, s, spec, dest, job=None, preview=False):
     if shutil.disk_usage(dest.parent).free < estimate(s, spec) + 8 * 1024**2:
         raise OSError("空き容量が不足しています。")
     fps = Fraction(spec["fps"]) if spec["fps"] else rate(s)
+    quiet = encoding.quiet(spec, preview)
+    chip = encoding.select(job, spec, fps, preview)
+    automatic = encoding.mode(spec, preview) in ("auto", "standard")
     with TemporaryDirectory(prefix=".sc-", dir=dest.parent) as td:
         titles = captions.visible(s, spec)
         title_stream = captions.stream(titles, spec, rate(s), length(s), Path(td), job) if titles else None
-        args, lines = graph(root, assets, s, spec, title_stream)
+        args, lines = graph(root, assets, s, spec, title_stream, quiet=quiet, work=Path(td), job=job)
         tmp = Path(td) / ("render." + ext)
         filters = Path(td) / "filters.txt"
         filters.write_text(";\n".join(lines), encoding="utf-8")
@@ -427,7 +467,7 @@ def render(root, assets, s, spec, dest, job=None, preview=False):
             "-progress",
             "pipe:1",
             "-filter_complex_threads",
-            "4",
+            "2" if quiet else "4",
             *args,
             "-/filter_complex",
             filters,
@@ -435,48 +475,62 @@ def render(root, assets, s, spec, dest, job=None, preview=False):
             "[video]",
             "-map",
             "[mix]",
-            "-c:v",
-            video,
-            "-pix_fmt",
-            pix,
             "-r",
             str(fps),
             "-fps_mode",
             "cfr",
             "-threads:v",
-            "4",
+            "2" if quiet else "4",
         ]
+        cpu = ["-c:v", video, "-pix_fmt", pix]
         if video in ("libx264", "libx265"):
-            cmd += ["-preset", "ultrafast" if preview else "veryfast", "-movflags", "+faststart"]
+            cmd += ["-movflags", "+faststart"]
+            cpu += ["-preset", "ultrafast" if preview else "veryfast"]
+            if quiet and video == "libx265":
+                cpu += ["-x265-params", "pools=2:frame-threads=1"]
             if spec["kbps"]:
-                cmd += ["-b:v", str(int(spec["kbps"])) + "k"]
+                cpu += ["-b:v", str(int(spec["kbps"])) + "k"]
             else:
-                cmd += ["-crf", "21" if preview else "17"]
+                cpu += ["-crf", "21" if preview else "17"]
             if preview:
-                cmd += ["-g", "12"]
+                cpu += ["-g", "12"]
         cmd += ["-c:a", AUDIO[spec["audio"]], "-ar", str(SR)]
         if spec["audio"] == "AAC":
             cmd += ["-b:a", "192k"]
         duration = sec(length(s), s)
-        with TemporaryFile() as err, job.start([*cmd, tmp], err=err) as proc:
-            for line in proc.stdout:
-                if line.startswith(b"out_time_us="):
-                    try:
-                        progress = int(line.split(b"=")[1]) / (duration * 1e6)
-                        job.progress(max(0, min(99, round(progress * 100))), dest.name)
-                    except ValueError:
-                        pass
-            status = proc.wait()
+        label = "CPU（GPU使用不可）" if automatic else "CPU"
+        if chip:
+            label = "GPU / " + encoding.CHIPS[chip]
+            job.progress(0, label + " で書き出し中")
+            try:
+                encoding.run(job, cmd + encoding.options(spec, chip), tmp, duration, label, dest.name)
+                # 実際の解像度では初期化に失敗する環境や不完全な MP4 を検出する。
+                if not tmp.is_file():
+                    raise encoding.Failed("GPU出力を取得できませんでした。")
+                try:
+                    streams = probe(tmp, job)["streams"]
+                except RuntimeError as exc:
+                    job.check()
+                    raise encoding.Failed(str(exc)) from exc
+                if not encoding.complete(spec, streams, duration, fps):
+                    raise encoding.Failed("GPU出力の映像または音声が不完全です。")
+            except encoding.Failed:
+                job.check()
+                encoding.forget(spec)
+                tmp.unlink(missing_ok=True)
+                label = f"CPU（{encoding.CHIPS[chip]} から切替）"
+                chip = None
+        if not chip:
             job.check()
-            if status:
-                err.seek(0)
-                raise RuntimeError(err.read().decode("utf-8", "replace")[-1600:] or "エンコード失敗")
+            job.progress(0, label + " で書き出し中")
+            encoding.run(job, cmd + cpu, tmp, duration, label, dest.name)
         job.check()
         if os.name == "nt":
             os.rename(tmp, dest)  # Windows では同名ファイルがあれば失敗
         else:
             os.link(tmp, dest)
-    job.progress(100, dest.name)
+    job.encoder_label = label + ("・低負荷" if quiet else "")
+    job.progress(100, f"{job.encoder_label}　{dest.name}")
     return dest
 
 

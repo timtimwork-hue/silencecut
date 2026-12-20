@@ -9,7 +9,7 @@ from math import ceil
 
 import av
 import numpy as np
-from PySide6.QtCore import QRect, Qt
+from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QImage, QImageReader, QPainter
 
 from . import captions, geometry, keyframes, masks, render
@@ -136,9 +136,12 @@ def bgra(frame, **options):
     return frame.to_ndarray(format="bgra", **options)
 
 
-def original(frame):
+def original(frame, divisor=1):
     """原画を表示方向へ回す。切り抜き前の画素はユーザーが再調整できる。"""
-    pixels = bgra(frame)
+    options = {} if divisor == 1 else dict(
+        width=frame.width // divisor, height=frame.height // divisor, interpolation="BILINEAR"
+    )
+    pixels = bgra(frame, **options)
     angle = round((frame.rotation or 0) / 90) % 4
     pixels = np.ascontiguousarray(np.rot90(pixels, angle))
     return QImage(
@@ -155,15 +158,40 @@ def read_still(path):
     return image
 
 
-def overlay(painter, image, asset, spec, visual, *, masked=False, opacity=100):
+def playback_divisor(asset, spec, visual):
+    """再生中だけデコード後の色変換とマスク処理を表示サイズに近づける。"""
+    if asset.get("still"):
+        return 1
+    w, h = geometry.dimensions(asset)
+    _, _, bw, bh = geometry.base(asset, spec)
+    limit = min(w * 100 / (bw * visual["sx"]), h * 100 / (bh * visual["sy"]))
+    mask = visual.get("mask")
+    for factor in (8, 6, 5, 4, 3, 2):
+        if factor > limit or w % factor or h % factor:
+            continue
+        if mask and mask["mode"] != "cutout":
+            # 粒の境界をずらさず、弱い効果が消える縮小も避ける。
+            if mask["strength"] < 2 * factor or mask["strength"] % factor:
+                continue
+        return factor
+    return 1
+
+
+def overlay(painter, image, asset, spec, visual, *, masked=False, opacity=100, divisor=1):
     region = geometry.raster(asset, spec, visual)
     if region:
         src, dest = region
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         if not masked:
-            image = masks.apply(image, visual.get("mask"))
+            mask = visual.get("mask")
+            if mask and divisor > 1 and mask["mode"] != "cutout":
+                mask = dict(mask, strength=mask["strength"] // divisor)
+            image = masks.apply(image, mask)
         painter.setOpacity(opacity/100)
-        painter.drawImage(QRect(*dest), image, QRect(*src))
+        if divisor > 1:
+            painter.drawImage(QRectF(*dest), image, QRectF(*(v / divisor for v in src)))
+        else:
+            painter.drawImage(QRect(*dest), image, QRect(*src))
 
 
 class Video(Input):
@@ -349,25 +377,27 @@ class DecoderPool:
             session.check()
             a = plan.assets[c["asset"]]
             raw = bool(c.get("visual") or c.get("keyframes") or a.get("still") or c.get("opacity",100) < 100)
-            img = self.layer(session, n, c, raw)
             if not raw:
-                canvas = QImage(img)
+                canvas = QImage(self.layer(session, n, c, False))
                 continue
+            visual = keyframes.visual(c, n)
+            factor = playback_divisor(a, plan.spec, visual) if session.playing else 1
+            img = self.layer(session, n, c, divisor=factor)
             if canvas is None:
                 canvas = QImage(*dims, QImage.Format.Format_RGB32)
                 canvas.fill(Qt.GlobalColor.black)
             with QPainter(canvas) as painter:
-                overlay(painter, img, a, plan.spec, keyframes.visual(c, n), opacity=c.get("opacity", 100))
+                overlay(painter, img, a, plan.spec, visual, opacity=c.get("opacity", 100), divisor=factor)
         return canvas
 
-    def layer(self, session, n, c, raw=True):
+    def layer(self, session, n, c, raw=True, divisor=1):
         plan = session.plan
         key = c["asset"]
         token = self.key(session, key)
         a = plan.assets[key]
         index = a["video_index"]
         t = 0 if a.get("still") else (n + c["in"] - c["at"]) / plan.fps
-        ck = (token, index, None if raw else plan.style, t)
+        ck = (token, index, divisor if raw else plan.style, t)
         if ck in self.cache:
             self.hits += 1
             self.cache.move_to_end(ck)
@@ -377,7 +407,7 @@ class DecoderPool:
             img = read_still(token[0])
         else:
             reader = self.reader(Video, token, index, c["track"])
-            img = original(reader.get(t, session)) if raw else reader.image(t, session)
+            img = original(reader.get(t, session), divisor) if raw else reader.image(t, session)
         self.cache[ck] = img
         self.size += img.sizeInBytes()
         while self.size > self.budget and self.cache:

@@ -11,7 +11,9 @@ import sys
 import tempfile
 
 SOURCE = Path(__file__).resolve().parent
-OLD, NEW = "0.8.1", "0.8.2"
+VERSIONS = ("0.8.1", "0.8.2", "0.9.0")
+NEW = VERSIONS[-1]
+OLD_INDEX = {VERSIONS[0]: None, VERSIONS[1]: "6f5ae7ac5a815d1377c9746e982fd22d3bf5dd376aac3778eea40153a3a0c37d"}
 MARKER = "App/Runtime/SilenceCut.manual"
 INDEX = "update_files.json"
 FIXED = {
@@ -61,7 +63,8 @@ def write(path, data):
 def smoke(root):
     cmd = (
         "import sys;sys.path.insert(0,sys.argv[1]);"
-        "from silencecut import __version__,masks,captions;from silencecut.editor import Editor;"
+        "from silencecut import __version__,masks,captions,caption_actions,clip_masks,term_store;"
+        "from silencecut.editor import Editor;from silencecut.speech_ui import reorganize;"
         "from PySide6.QtWidgets import QApplication;import av,numpy,yaml,opentimelineio;"
         "assert __version__==sys.argv[2] and 'color_ranges' in captions.OPTIONAL;"
         "assert {'pixelize','gblur'} <= av.filter.filters_available;"
@@ -82,7 +85,10 @@ def plan(root, version):
     if not FIXED <= files.keys() or "App/silencecut/__init__.py" not in files:
         raise ValueError("更新一覧が不完全です。")
     changes = {}
-    for name, (old, new) in files.items():
+    for name, hashes in files.items():
+        if not isinstance(hashes, list) or len(hashes) != len(VERSIONS):
+            raise ValueError("更新一覧の形式が一致しません。")
+        new = hashes[-1]
         if name not in FIXED and not re.fullmatch(r"App/silencecut/[a-z_][a-z0-9_]*\.py", name):
             raise ValueError(f"更新対象外のファイルです。{name}")
         data = checked(SOURCE, name).read_bytes()
@@ -90,17 +96,18 @@ def plan(root, version):
             raise ValueError(f"展開したファイルが一致しません。ZIP をもう一度展開してください。{name}")
         dest = checked(root, name)
         current = dest.read_bytes() if dest.exists() else None
-        expected = new if version == NEW else old
+        expected = hashes[VERSIONS.index(version)]
         digest = sha256(current).hexdigest() if current is not None else None
         if digest != expected:
             raise ValueError(f"標準の {version} と内容が異なるため上書きしません。{dest}")
         if current != data:
             changes[name] = (current, data)
     index = checked(root, INDEX)
-    if version == OLD:
-        if index.exists():
+    if version != NEW:
+        before = index.read_bytes() if index.exists() else None
+        if (sha256(before).hexdigest() if before is not None else None) != OLD_INDEX[version]:
             raise ValueError(f"既存ファイルを保護しました。{index}")
-        changes[INDEX] = (None, raw)
+        changes[INDEX] = (before, raw)
         changes[MARKER] = (checked(root, MARKER).read_bytes(), (NEW + "\r\n").encode("ascii"))
     elif index.read_bytes() != raw:
         raise ValueError("インストール済みの更新一覧が一致しません。")
@@ -115,12 +122,13 @@ def update(root):
         raise ValueError("新しい ZIP の update.bat から実行してください。")
     marker = checked(root, MARKER)
     version = marker.read_text("ascii").strip()
-    if version not in (OLD, NEW):
-        raise ValueError(f"この更新は手動導入版 {OLD} 専用です。")
+    if version not in VERSIONS:
+        raise ValueError("この手動導入版は更新対象外です。")
     print(f"更新先　{root}\n現在のバージョン　{version}", flush=True)
     changes = plan(root, version)
     if not changes:
         smoke(root)
+        ensure_dictionary(root)
         print(f"すでに {NEW} です。起動検査に合格しました。")
         return
     smoke(SOURCE)
@@ -152,6 +160,7 @@ def update(root):
         if marker.read_text("ascii").strip() != NEW:
             raise RuntimeError("更新後の版を確認できませんでした。")
         smoke(root)
+        ensure_dictionary(root)
     except BaseException:
         failed = []
         for name in reversed(applied):
@@ -173,6 +182,21 @@ def update(root):
     print(
         f"{NEW} に更新しました。変更 {len(changes)} 件。起動検査に合格しました。\n{root / 'SilenceCut.bat'}"
     )
+
+
+def ensure_dictionary(root):
+    """書き込み対象は新規ひな形のみ。既存の辞書は使用中でも開かない。"""
+    folder = checked(root, "辞書")
+    folder.mkdir(exist_ok=True)
+    path = checked(folder, "dictionary.tsv")
+    legacy = Path(os.getenv("LOCALAPPDATA", Path.home())) / "SilenceCut-Manual" / "dictionary.yml"
+    if path.exists() or legacy.exists():
+        return
+    try:
+        with path.open("xb") as stream:
+            stream.write("原文\t文字色\tサイズ増減\tマスク\t伏字\r\n".encode("utf-8-sig"))
+    except FileExistsError:
+        pass
 
 
 if __name__ == "__main__":

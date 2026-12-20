@@ -120,7 +120,7 @@ def setup():
         (stage / "python313._pth").write_text("python313.zip\n.\npackages\n..\n", encoding="ascii")
         print("起動に必要なライブラリを確認中…", flush=True)
         check(stage)
-        (stage / "SilenceCut.manual").write_text("0.8.1\n", encoding="ascii")
+        (stage / "SilenceCut.manual").write_text("0.8.2\n", encoding="ascii")
         stage.rename(RUNTIME)
 
 

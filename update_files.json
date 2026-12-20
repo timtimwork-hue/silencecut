@@ -1,0 +1,218 @@
+{
+  "App/ZenMaruGothic-OFL.txt": [
+    "2a20cf7ce1909d8ee1e949095d340f7d7656705f7c810a2d6faf56800ad0cb3d",
+    "2a20cf7ce1909d8ee1e949095d340f7d7656705f7c810a2d6faf56800ad0cb3d"
+  ],
+  "App/icon.ico": [
+    "0599186e9c4c785f1c10291ff2ac5c613ec6bb04434fd48389c0d0fde0c3e28b",
+    "0599186e9c4c785f1c10291ff2ac5c613ec6bb04434fd48389c0d0fde0c3e28b"
+  ],
+  "App/main.py": [
+    "b4846de2241361560ba9f9b11d8016d7f2aab0f01054916521f04c232edc36d6",
+    "b4846de2241361560ba9f9b11d8016d7f2aab0f01054916521f04c232edc36d6"
+  ],
+  "App/prepare_local.py": [
+    "bb2b9122b626506d1b3115919431ae8d169c730e0c4804ea5340327be4594895",
+    "bb2b9122b626506d1b3115919431ae8d169c730e0c4804ea5340327be4594895"
+  ],
+  "App/silencecut/__init__.py": [
+    "8f4c2d5ff28644eb211f8501bcc0fdd146565ad6678e626ec25e475d4c5118f0",
+    "85ce214d835b72bb2ca34e32bc46236f13472e757c0ae550fab12e204e5b5864"
+  ],
+  "App/silencecut/asr-win-py313.json": [
+    "54694f4f1b1d05ef6bc4f30b26d30c9a0799237581907e81b597381092e6efda",
+    "54694f4f1b1d05ef6bc4f30b26d30c9a0799237581907e81b597381092e6efda"
+  ],
+  "App/silencecut/asr.py": [
+    "1a233d4520ab56d4bd101c0662f6d201bc0144a5283351dac9a909ea0b02ecc5",
+    "1a233d4520ab56d4bd101c0662f6d201bc0144a5283351dac9a909ea0b02ecc5"
+  ],
+  "App/silencecut/asr_models.py": [
+    "6decd19a20c7694fa54d86f0f250667b02341836d33effbd9aab4adee3c3e4d9",
+    "6decd19a20c7694fa54d86f0f250667b02341836d33effbd9aab4adee3c3e4d9"
+  ],
+  "App/silencecut/asr_setup.py": [
+    "de2666321e3d447d5c647a55661c841b1872018fb3860385f0129d8c1abbaff5",
+    "de2666321e3d447d5c647a55661c841b1872018fb3860385f0129d8c1abbaff5"
+  ],
+  "App/silencecut/asr_worker.py": [
+    "9062f94929111a7c42f0a6bf9b275500b24d70d483bc1fce8d729d08c88c8860",
+    "9062f94929111a7c42f0a6bf9b275500b24d70d483bc1fce8d729d08c88c8860"
+  ],
+  "App/silencecut/canvas.py": [
+    "0034058ef11b9ba2546471791ac1d4e2f56fc5a6d385b115383b718cc62732a3",
+    "2f3d8515e8aeaa24851836480cfd6085c4cf4621f18efe788eef8d55ec868834"
+  ],
+  "App/silencecut/caption_text.py": [
+    "2ef0172ede586987941640e95ce5b42e79577b9e08129e0c5398a043c89822c5",
+    "df30dc309dd1d7377f9dd15564976c4ce6a087ccfa7e7e4be9ae1a5e2892f9a3"
+  ],
+  "App/silencecut/captions.py": [
+    "961bf664c0e6bf8f0ea5acde36d2160970414b3af84214d962bb681aaa157893",
+    "78ff87a21be09b7eac166093b26d019b8e29d1cff6a8de6994363c8535052bcd"
+  ],
+  "App/silencecut/demo.py": [
+    "04f5247db11ea503c36feb55c8e064a27c04e7bed3f9ab9e3c398ee06a54b339",
+    "04f5247db11ea503c36feb55c8e064a27c04e7bed3f9ab9e3c398ee06a54b339"
+  ],
+  "App/silencecut/dialogs.py": [
+    "1c434603ea96e87caa3e23b5ce2e2d545975b504aea54a88c497c2bc696c13fb",
+    "1c434603ea96e87caa3e23b5ce2e2d545975b504aea54a88c497c2bc696c13fb"
+  ],
+  "App/silencecut/editor.py": [
+    "0466c757c0eda88fd5c12392fd4c257d5772adae55090a27d7e049d60c59ef3c",
+    "99f12a20a8b2c5616de70ccb846bf6241d3b3ec722d0c6e17811e67c062a1c83"
+  ],
+  "App/silencecut/external.py": [
+    "7239f5773d252385e2aad8ceec15efe1f10613fee337e4196c25a12c9fae9c0a",
+    "7239f5773d252385e2aad8ceec15efe1f10613fee337e4196c25a12c9fae9c0a"
+  ],
+  "App/silencecut/font_preferences.py": [
+    "c78bec503d2f14ee8e63183ed4c6dbac8b4dd49894082868307b27ca237cbd8d",
+    "c78bec503d2f14ee8e63183ed4c6dbac8b4dd49894082868307b27ca237cbd8d"
+  ],
+  "App/silencecut/fonts.py": [
+    "0ff8f825f39103ffa25e1ce1957b07470b0936519d5482eb53e57566f1058e59",
+    "0ff8f825f39103ffa25e1ce1957b07470b0936519d5482eb53e57566f1058e59"
+  ],
+  "App/silencecut/geometry.py": [
+    "3f7d911ef03a28b675dc70d2093c80f006e56e4c3e848db04b8fc2b9584fbcea",
+    "ed2d3ac27abbe78d19a1d9681965d5d31ba759e2211a4979f170cb7f31225536"
+  ],
+  "App/silencecut/interchange.py": [
+    "c5e04752c63f7ab650a0bb53519ff6429461fdff7cece5dbb72b527b20cc2c05",
+    "bdb04f916ced6dab767dc09729e38766bd03e7c25b2d47eb7c42da1c64494f01"
+  ],
+  "App/silencecut/key_panel.py": [
+    "a7670f7aea2be9b7a3a09559c3fb17eb5a00638d68291adb9b1e1e21e75b4d54",
+    "a7670f7aea2be9b7a3a09559c3fb17eb5a00638d68291adb9b1e1e21e75b4d54"
+  ],
+  "App/silencecut/keyframes.py": [
+    "4f6c2aaa1c6bec8957238594f25114e421431a81afa95bf27c35606b60a71044",
+    "d446d970a65a563cba0fa22cce85911d7909f738510301f868ba343d4e02bbc7"
+  ],
+  "App/silencecut/local_files.py": [
+    "09597c63b02e3c8d82cc3de5c700991e6e5e7244f91abf6f30f0c6c1353c1013",
+    "09597c63b02e3c8d82cc3de5c700991e6e5e7244f91abf6f30f0c6c1353c1013"
+  ],
+  "App/silencecut/mask_editor.py": [
+    null,
+    "d36ebe46f319b5ad47ade91ba417957d5fef03b8f7bf2dd5573d2112e6369f40"
+  ],
+  "App/silencecut/masks.py": [
+    null,
+    "c0aff5610171861d448c9939102266291a2a1c4149b3aa3725d26a49f2db0d2e"
+  ],
+  "App/silencecut/material_notice.py": [
+    "ac22e774f959e82527da0f7e14985b228ec3388d998933349285ff7ea4009571",
+    "ac22e774f959e82527da0f7e14985b228ec3388d998933349285ff7ea4009571"
+  ],
+  "App/silencecut/media.py": [
+    "7a20783125085ab43edab029d11afc3cfdc5eedeabbb937b657835f402f1f3da",
+    "7a20783125085ab43edab029d11afc3cfdc5eedeabbb937b657835f402f1f3da"
+  ],
+  "App/silencecut/model.py": [
+    "02b6bacb4376b660b301f98258ca51148a738d3dd8665cc748f5a6ad8c841bd9",
+    "9d99fd4ebd654f1f41f906c55ddabd4b47f71b224ed05da28d538a8734dc49bb"
+  ],
+  "App/silencecut/playback.py": [
+    "5a0f7b843ea6a6ab966bc71e339883ab42306fcdf6aabc6de79dce87f896a30c",
+    "5a0f7b843ea6a6ab966bc71e339883ab42306fcdf6aabc6de79dce87f896a30c"
+  ],
+  "App/silencecut/preview.py": [
+    "2358b02e26c3bbb68afca6540adebd40285a329ab4d29451286e3ad11abde249",
+    "6db84974f9b2e3e321fe5e90cfcf0537706efd1b8975586b3811e5b345b52cf8"
+  ],
+  "App/silencecut/render.py": [
+    "3fb4a6dd85c1b9ceb78cf875662cd7647cdc4d75f72371d8969638bb65ae5f4f",
+    "f26bf9a2ac93dd7713884b8cb7c74bb79283a106b3bd4ee36ee3afdf7c8f8081"
+  ],
+  "App/silencecut/speech_ui.py": [
+    "2266d1d28f634e5dccd3313ca1d4c476d21969c2285f20470cea081500d159f6",
+    "2266d1d28f634e5dccd3313ca1d4c476d21969c2285f20470cea081500d159f6"
+  ],
+  "App/silencecut/storage.py": [
+    "1937354db32be3989f7e0039cde69969705cf9e4e90442165fccb04dd00395b4",
+    "735f2924749b7eb5feb1defa42d3e462b18e9eaa0f6f388c788ad07b19cbe17d"
+  ],
+  "App/silencecut/subtitle_editor.py": [
+    "48ba40b7d64c0411854fc045461e9553d705c15b88416aef5f1fb8ae7c77f9e3",
+    "8d576bfb2ced5b51d4fee869728565a209d6eadbe43f4f5047873ae29e0feeac"
+  ],
+  "App/silencecut/subtitle_files.py": [
+    "3023b6ea39360499e27563f2416942b7fb08f79794b6d009cf628600593a3e11",
+    "f4e198af581902d23a9e6524e7248ede6c55483a21bc5067226f0bc9f2731fb5"
+  ],
+  "App/silencecut/timeline.py": [
+    "8bb7ea7e7e3c260565351b3613d07d82e94e601b88ffc32168bb512aadd3dad6",
+    "1660228ea6b300aa7c98e2973040594fae7bf8d5d4d08344a1575dda129ab964"
+  ],
+  "App/silencecut/transcript.py": [
+    "63116f15931bd47a1e0d8b38aac1228745707a979c76b59f6fcfee4f6760eeb6",
+    "63116f15931bd47a1e0d8b38aac1228745707a979c76b59f6fcfee4f6760eeb6"
+  ],
+  "App/silencecut/transform.py": [
+    "49e011c01818a13a746713e97161a99bfb44b1584e16d9f8cde98f8d182b65b5",
+    "4b690eca24f6f400ec21e166af6b3a4055bc0f4a983c9dd6083ec08d6aa4954a"
+  ],
+  "App/silencecut/widgets.py": [
+    "49d2f9ba133e5b2df66d041ec61c4c1310f291eb131a42d3c7d19fb8169da55e",
+    "49d2f9ba133e5b2df66d041ec61c4c1310f291eb131a42d3c7d19fb8169da55e"
+  ],
+  "App/silencecut/winprops.py": [
+    "a6ee037437f2cf8ea8d4fb40fa28fdfa66effd4fae39f97b849cd9a8d566ab84",
+    "a6ee037437f2cf8ea8d4fb40fa28fdfa66effd4fae39f97b849cd9a8d566ab84"
+  ],
+  "Install.html": [
+    "b960a3a4c280f91c9d7bfb7bd99519dcbdf25ff34992681218a8e6896d236540",
+    "61ebd1189cfe56489d379705689e15a30c348938b0f58e0da742fdf6f8fdd044"
+  ],
+  "LICENSE": [
+    "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+    "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+  ],
+  "README.md": [
+    "671ea83952800d0e519b08a9b3879ac2a617d0978141ad13cef4af85b3f15f02",
+    "6d2a150a66ae4cd88a73332bd681e3cf27975c8aba5af4d7d9edce42b915d630"
+  ],
+  "README.txt": [
+    "eb207416533911ad74e102c6840150119a21f48ce2698ddb2600854e3d932321",
+    "d5c9c4e99e68b3cf064156a9595ec9e07de335dfc8063a52b271a28d8f1b301a"
+  ],
+  "SilenceCut.bat": [
+    "3a69cd6ab22805d77895794ed416de2d8db66406484ceec34550b98c241ecba0",
+    "3a69cd6ab22805d77895794ed416de2d8db66406484ceec34550b98c241ecba0"
+  ],
+  "THIRD_PARTY.md": [
+    "3cbc4bd0c890286c7fd0c6da4ac2e5e03c1125197ac42a3139704d81a32625c9",
+    "3cbc4bd0c890286c7fd0c6da4ac2e5e03c1125197ac42a3139704d81a32625c9"
+  ],
+  "requirements.json": [
+    "232fc949c3684468bdd52def94f07164a7869f08452a01e326e0592ea855e2fc",
+    "232fc949c3684468bdd52def94f07164a7869f08452a01e326e0592ea855e2fc"
+  ],
+  "setup.bat": [
+    "c2ca60e8550e43a57de7c068a180f382e64487523fb6b1549892da8d92c311ec",
+    "f182c91b0b1728aa69d4098f52ff4d8af9a734f3aa5574ca9c9bb27932bac659"
+  ],
+  "setup_local.py": [
+    "c074806227e0ea7ba23eada927d8b95e7142db32d610ea000f2c319ec85e7a56",
+    "87dbcaca4bbb9b43be8a71ba1d040c70c02c20f0be7bfe57bef8b3ed98177c2e"
+  ],
+  "update.bat": [
+    null,
+    "b1ff17d52fd9b36c7daae59e2ddd2661c873cd1bf67e59e5c90a7b8a1071257f"
+  ],
+  "update_local.py": [
+    null,
+    "831ef2f90bcf0e1a13fa9d44b7a76b47d12344f534287e406cb0403e4208345c"
+  ],
+  "インストール手順.md": [
+    "23035dfe94d18beb77fc1a317e17ee226db85ce861e8e3934b6ded06b20ba087",
+    "6a5fdd254fd68a493de8a419a1afcc4dda2a8b3c175c13015331027ce68c929b"
+  ],
+  "インストール手順.txt": [
+    "aa1e6599ca1607ee1e604d7c9bc280c513ac2f005b2faf4fd0a5cd912153be22",
+    "6f5df51c4c46840c461281b3268949d5ad3a2d0b5c72916e26c9f4a48ec05aa7"
+  ]
+}
